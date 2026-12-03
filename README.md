@@ -56,7 +56,7 @@ See the [v0.2 workflow guide](docs/WORKFLOW.md) for playback, framing, LUTs, pro
 
 The desktop includes five interface themes: **CRT Dark**, **Paper Light**, **Luna Blue**, **Classic Platinum**
 and **Sky Diary**. The two classic desktop palettes are operating-system-inspired rather than pixel-perfect replicas.
-Sky Diary adapts the blue/pink window language of the aizumanga-neocities site without its animated background effects.
+Sky Diary uses a blue/pink window aesthetic.
 Themes change the application chrome only: render presets, previews and exported pixels are unaffected.
 Each theme draws sliders as meters of its own kind, from glowing LEDs to a pink pill with a star. **Effects**, first in the
 settings panel, chooses how much the interface moves, from the preview switching on like a set to nothing moving at all.
