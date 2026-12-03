@@ -23,7 +23,7 @@ silent update is not easily undone either.
 The desktop app **tells** a person a newer release exists. It never downloads one.
 
 - **Help → Check for updates…** asks GitHub for the latest published release
-  (`api.github.com/repos/aizumanga/CRTSim-Renderer/releases/latest`), compares its tag with
+  (`api.github.com/repos/Crativel/CRTSim-Renderer/releases/latest`), compares its tag with
   the app's own version, and shows the result: up to date, or the new version with its notes
   and a link to its release page. Drafts and pre-releases are never offered.
 - The request is made only when the person chooses the command, or at start if they turned on

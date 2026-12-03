@@ -1,6 +1,6 @@
 # CRTSim Renderer for RetroArch
 
-The CRT of [CRTSim Renderer](https://github.com/aizumanga/CRTSim-Renderer) as a RetroArch shader
+The CRT of [CRTSim Renderer](https://github.com/Crativel/CRTSim-Renderer) as a RetroArch shader
 preset: the composite signal with its artifacts and glow, the shadow mask, the curved glass, its
 bezel and their lighting, and bloom, drawn over whatever a core shows. It is a port of J. Kyle Pittman's
 CRTSim, the effect from *Super Win the Game*, and like it is dedicated to the public domain

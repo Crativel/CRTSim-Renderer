@@ -11,7 +11,7 @@ import argparse
 import json
 from pathlib import Path
 
-REPOSITORY = 'aizumanga/CRTSim-Renderer'
+REPOSITORY = 'Crativel/CRTSim-Renderer'
 HOMEPAGE = f'https://github.com/{REPOSITORY}'
 DESCRIPTION = "Renders images and video through J. Kyle Pittman's CRTSim, a simulated CRT television"
 PACKAGES = 'https://github.com/{repository}/releases/download/v{version}/CRTSim-Renderer-v{version}-{platform}'
@@ -44,7 +44,7 @@ def url(platform, suffix, version=version):
 windows = checksum('windows-x86_64', '.zip')
 mac = checksum('macos-arm64', '.tar.gz')
 
-# Scoop: `scoop bucket add crtsim https://github.com/aizumanga/CRTSim-Renderer`. checkver and
+# Scoop: `scoop bucket add crtsim https://github.com/Crativel/CRTSim-Renderer`. checkver and
 # autoupdate let `scoop` and its maintainers' tools find a newer release by themselves too.
 scoop = {
     'version': version,
@@ -69,7 +69,7 @@ bucket = root / 'bucket'
 bucket.mkdir(exist_ok=True)
 (bucket / 'crtsim-renderer.json').write_text(json.dumps(scoop, indent=4) + '\n', encoding='utf-8')
 
-# Homebrew: `brew tap aizumanga/crtsim https://github.com/aizumanga/CRTSim-Renderer`.
+# Homebrew: `brew tap Crativel/crtsim https://github.com/Crativel/CRTSim-Renderer`.
 folder = f'CRTSim-Renderer-v#{{version}}-macos-arm64'
 cask = f'''cask "crtsim-renderer" do
   version "{version}"
@@ -124,7 +124,7 @@ if args.winget:
         f'  InstallerSha256: {windows.upper()}\nManifestType: installer\n{footer}', encoding='utf-8')
     (folder / f'{identifier}.locale.en-US.yaml').write_text(
         f'# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json\n'
-        f'{header}PackageLocale: en-US\nPublisher: aizumanga\nPublisherUrl: https://github.com/aizumanga\n'
+        f'{header}PackageLocale: en-US\nPublisher: aizumanga\nPublisherUrl: https://github.com/Crativel\n'
         f'PackageName: CRTSim Renderer\nPackageUrl: {HOMEPAGE}\nLicense: CC0-1.0\n'
         f'LicenseUrl: {HOMEPAGE}/blob/v{version}/LICENSE\nShortDescription: {DESCRIPTION}.\n'
         f'Tags:\n- crt\n- shader\n- retro\n- video\n'

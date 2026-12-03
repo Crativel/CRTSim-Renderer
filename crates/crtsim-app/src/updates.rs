@@ -7,9 +7,9 @@ use anyhow::{bail, ensure, Context, Result};
 
 /// The latest published release, as GitHub's API gives it. Drafts and pre-releases are never
 /// the latest.
-const LATEST: &str = "https://api.github.com/repos/aizumanga/CRTSim-Renderer/releases/latest";
+const LATEST: &str = "https://api.github.com/repos/Crativel/CRTSim-Renderer/releases/latest";
 /// The page listing every release, for a check that fails.
-const RELEASES: &str = "https://github.com/aizumanga/CRTSim-Renderer/releases";
+const RELEASES: &str = "https://github.com/Crativel/CRTSim-Renderer/releases";
 /// This app's version, which a release's tag is compared with.
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The most of a release's description read, and shown.

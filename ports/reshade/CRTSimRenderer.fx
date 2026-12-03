@@ -1,7 +1,7 @@
 // CC0. CRTSim Renderer's CRT as a ReShade effect: the composite signal with its artifacts and
 // glow, the shadow mask, the curved glass, its bezel and their lighting, and bloom, drawn over
 // the game's picture. A port of J. Kyle Pittman's CRTSim, from
-// https://github.com/aizumanga/CRTSim-Renderer, whose passes it shares with the RetroArch port.
+// https://github.com/Crativel/CRTSim-Renderer, whose passes it shares with the RetroArch port.
 //
 // The game's picture is resized to the signal, a texture whose size is a preprocessor
 // definition, as a look's preset sets it. So are linear light, whose buffers are floats, and

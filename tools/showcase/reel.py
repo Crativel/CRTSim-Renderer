@@ -29,7 +29,7 @@ LOOK = [c.chip(cl["look"], ACCENTS[k % len(ACCENTS)], size=50) for k, cl in enum
 ERA = [c.small_text(f'{k + 1:02} / {len(clips):02}  ·  {cl["era"]}', 30, (190, 170, 255), "Inter-Bold.otf")
        for k, cl in enumerate(clips)]
 INTRO_SUB = c.small_text(spec.get("intro_sub", "Original animations, rendered through CRTSim"), 34)
-URL = c.chip("github.com/aizumanga/CRTSim-Renderer", c.YELLOW, size=38)
+URL = c.chip("github.com/Crativel/CRTSim-Renderer", c.YELLOW, size=38)
 CREDIT = c.small_text("Built on J. Kyle Pittman's public CRTSim (CC0) · unofficial", 28, (200, 190, 235))
 
 def picture(f):

@@ -7,8 +7,8 @@ edition.workspace = true
 license.workspace = true
 rust-version = "1.97.1"
 description = "J. Kyle Pittman's CRTSim in Bevy: each camera's picture drawn through the CRT on Bevy's own device, every look and setting of the app included."
-repository = "https://github.com/aizumanga/CRTSim-Renderer"
-homepage = "https://github.com/aizumanga/CRTSim-Renderer"
+repository = "https://github.com/Crativel/CRTSim-Renderer"
+homepage = "https://github.com/Crativel/CRTSim-Renderer"
 readme = "README.md"
 keywords = ["crt", "bevy", "shader", "retro", "ntsc"]
 categories = ["game-development", "rendering"]
@@ -20,7 +20,7 @@ default = ["ui"]
 ui = ["bevy/bevy_ui_render"]
 
 [dependencies]
-crtsim-core = { path = "../crtsim-core", version = "1.8.4" }
+crtsim-core = { path = "../crtsim-core", version = "1.8.5" }
 anyhow.workspace = true
 wgpu.workspace = true
 bevy = { version = "0.20", default-features = false, features = [

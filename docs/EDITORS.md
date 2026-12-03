@@ -11,7 +11,7 @@ presets or a look the app saved, and carries the glow from frame to frame as the
 video. They render on the computer's graphics card through Vulkan, DX12 or Metal, as the app
 does; one renderer serves every instance of the effect in a program.
 
-The packages are on the [releases page](https://github.com/aizumanga/CRTSim-Renderer/releases),
+The packages are on the [releases page](https://github.com/Crativel/CRTSim-Renderer/releases),
 one per system: `CRTSim-Renderer-<version>-editors-<system>.zip`.
 
 ## Installing

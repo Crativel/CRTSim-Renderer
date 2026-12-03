@@ -1,5 +1,5 @@
 // CC0. The CRT's passes, written once for every shader port of CRTSim Renderer
-// (https://github.com/aizumanga/CRTSim-Renderer): the same arithmetic as shaders/crtsim.wgsl
+// (https://github.com/Crativel/CRTSim-Renderer): the same arithmetic as shaders/crtsim.wgsl
 // and shaders/prepare.wgsl there, which is the reference the ports are tested against. A port
 // of J. Kyle Pittman's CRTSim.
 //

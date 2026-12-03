@@ -5,7 +5,7 @@ picture drawn through the CRT every frame, with composite artifacts, persistence
 ray-traced curved screen and bezel, shadow mask and bloom. It runs
 [`crtsim-core`](https://crates.io/crates/crtsim-core)'s own renderer on Bevy's own device,
 recording into Bevy's frame, so a game shows exactly the picture the
-[CRTSim Renderer app](https://github.com/aizumanga/CRTSim-Renderer) shows, with every look
+[CRTSim Renderer app](https://github.com/Crativel/CRTSim-Renderer) shows, with every look
 and setting it has.
 
 ```rust,no_run

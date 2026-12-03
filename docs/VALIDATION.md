@@ -116,7 +116,7 @@ CI builds/tests the desktop crate on Linux, Windows and macOS. The Vulkan job al
 waits for a rendered preview, captures `desktop.png`, and fails on render/screenshot timeout.
 The screenshot is part of the same render-fixtures artifact. Platform run results are recorded in the Phase 1 PR.
 
-[Run 35053287376](https://github.com/aizumanga/CRTSim-Renderer/actions/runs/35053287376)
+[Run 35053287376](https://github.com/Crativel/CRTSim-Renderer/actions/runs/35053287376)
 passed all three platform jobs and the Vulkan/desktop runtime job for commit `6c746e77d071f341af8e05f0e8480d9541aa1620`.
 The actual 1280x850 window screenshot was inspected: controls and the 1280x720 CRT preview are visible without overlapping panels.
 An initial Xvfb launch failed because the runner lacked `libxkbcommon-x11.so.0`; provisioning that runtime dependency fixed it.
@@ -128,7 +128,7 @@ macOS runtime behavior, Wayland portal integration and real-GPU performance are 
 
 ## Recorded result
 
-[CI run 35018126875](https://github.com/aizumanga/CRTSim-Renderer/actions/runs/35018126875)
+[CI run 35018126875](https://github.com/Crativel/CRTSim-Renderer/actions/runs/35018126875)
 passed all four jobs for implementation commit `5881e60337066359d78bb1bbd1f39e7b1a0d6b3a`:
 
 - Linux, Windows and macOS: compilation, six unit tests, formatting, strict Clippy and original-asset hashes.

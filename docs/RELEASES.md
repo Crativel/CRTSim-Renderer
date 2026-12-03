@@ -1,5 +1,11 @@
 # Portable releases (Phase 4)
 
+## v1.8.5
+
+- **New repository owner.** The repository now lives under `Crativel`. The app's update check, the
+  AppImage update information, the Scoop bucket, the Homebrew tap (`brew tap Crativel/crtsim`) and
+  the crates' metadata point there; earlier versions keep working through GitHub's redirect.
+
 ## v1.8.4
 
 - **The OBS filter in OBS's Flatpak.** The Linux filter named Ubuntu's `libobs.so.0`, which the
@@ -409,11 +415,11 @@ Scoop and Homebrew install a release, and their own update commands bring it to 
 
 ```sh
 # Windows, Scoop
-scoop bucket add crtsim https://github.com/aizumanga/CRTSim-Renderer
+scoop bucket add crtsim https://github.com/Crativel/CRTSim-Renderer
 scoop install crtsim-renderer          # later: scoop update crtsim-renderer
 
 # macOS (Apple Silicon), Homebrew
-brew tap aizumanga/crtsim https://github.com/aizumanga/CRTSim-Renderer
+brew tap Crativel/crtsim https://github.com/Crativel/CRTSim-Renderer
 brew install --cask crtsim-renderer    # later: brew upgrade --cask crtsim-renderer
 ```
 
@@ -515,10 +521,10 @@ summary names the commit. The library takes a new version from a person, reviewe
    | Godot version | 4.3 |
    | Version | The release's, without its `v`, such as `1.6.0` |
    | Repository host | GitHub |
-   | Repository URL | `https://github.com/aizumanga/CRTSim-Renderer` |
+   | Repository URL | `https://github.com/Crativel/CRTSim-Renderer` |
    | Issues URL | Empty: the repository's own |
    | Download Commit | The commit the workflow's summary names |
-   | Icon URL | `https://raw.githubusercontent.com/aizumanga/CRTSim-Renderer/godot-asset-library/icon.png` |
+   | Icon URL | `https://raw.githubusercontent.com/Crativel/CRTSim-Renderer/godot-asset-library/icon.png` |
    | License | CC0 1.0 Universal |
    | Description | `ports/godot/README.md`'s opening paragraphs and its **Using it**, as plain text |
 

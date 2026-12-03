@@ -1,7 +1,7 @@
 {
     "version": "1.8.4",
     "description": "Renders images and video through J. Kyle Pittman's CRTSim, a simulated CRT television.",
-    "homepage": "https://github.com/aizumanga/CRTSim-Renderer",
+    "homepage": "https://github.com/Crativel/CRTSim-Renderer",
     "license": "CC0-1.0",
     "notes": [
         "Video needs FFmpeg and ffprobe, which CRTSim Renderer finds where Scoop installs them:",
@@ -12,7 +12,7 @@
     },
     "architecture": {
         "64bit": {
-            "url": "https://github.com/aizumanga/CRTSim-Renderer/releases/download/v1.8.4/CRTSim-Renderer-v1.8.4-windows-x86_64.zip",
+            "url": "https://github.com/Crativel/CRTSim-Renderer/releases/download/v1.8.4/CRTSim-Renderer-v1.8.4-windows-x86_64.zip",
             "hash": "c75fff66de74bab23ae12941c78189660e3f2e30059b3057df6deff9570a8b35"
         }
     },
@@ -24,12 +24,12 @@
         ]
     ],
     "checkver": {
-        "github": "https://github.com/aizumanga/CRTSim-Renderer"
+        "github": "https://github.com/Crativel/CRTSim-Renderer"
     },
     "autoupdate": {
         "architecture": {
             "64bit": {
-                "url": "https://github.com/aizumanga/CRTSim-Renderer/releases/download/v$version/CRTSim-Renderer-v$version-windows-x86_64.zip",
+                "url": "https://github.com/Crativel/CRTSim-Renderer/releases/download/v$version/CRTSim-Renderer-v$version-windows-x86_64.zip",
                 "hash": {
                     "url": "$baseurl/SHA256SUMS-windows-x86_64.txt"
                 }
