@@ -16,7 +16,7 @@ void main() {
 // CC0. What every pass of the Godot port reads, and how the passes every port of CRTSim
 // Renderer shares, in passes/, read it: CRTSimEffect binds the same uniforms for each pass,
 // which draws into its own target from pass_input. A port of J. Kyle Pittman's CRTSim, from
-// https://github.com/aizumanga/CRTSim-Renderer.
+// https://github.com/Crativel/CRTSim-Renderer.
 
 // The sizes, the frame and every parameter, as one block CRTSimEffect fills each frame;
 // written by the exporter.
@@ -173,7 +173,7 @@ vec4 bloom_input(vec2 at, bool second, float lod) {
 }
 
 // CC0. The CRT's passes, written once for every shader port of CRTSim Renderer
-// (https://github.com/aizumanga/CRTSim-Renderer): the same arithmetic as shaders/crtsim.wgsl
+// (https://github.com/Crativel/CRTSim-Renderer): the same arithmetic as shaders/crtsim.wgsl
 // and shaders/prepare.wgsl there, which is the reference the ports are tested against. A port
 // of J. Kyle Pittman's CRTSim.
 //
