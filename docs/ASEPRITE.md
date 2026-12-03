@@ -8,7 +8,7 @@ to do it, so it needs CRTSim Renderer's package for the system too.
 ## Installing
 
 1. Get the package for the system from the
-   [releases page](https://github.com/aizumanga/CRTSim-Renderer/releases) and unpack it. Its
+   [releases page](https://github.com/Crativel/CRTSim-Renderer/releases) and unpack it. Its
    `crtsim` (`crtsim.exe` on Windows) is the command line the extension runs. The Linux
    AppImage will do as well: the extension runs its command line.
 2. From the same release, get `CRTSim-Renderer-<version>.aseprite-extension` and open it with

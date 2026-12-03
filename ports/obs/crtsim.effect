@@ -1,6 +1,6 @@
 // CC0. CRTSim Renderer's CRT as an OBS effect: a technique for each pass of the passes every
 // port shares, which the filter runs in turn over a source's picture. A port of J. Kyle
-// Pittman's CRTSim, from https://github.com/aizumanga/CRTSim-Renderer.
+// Pittman's CRTSim, from https://github.com/Crativel/CRTSim-Renderer.
 
 // Every parameter, as a float; written by the exporter.
 #include "parameters.inc"

@@ -1,7 +1,7 @@
 /* CC0. CRTSim Renderer's CRT as an OBS filter: the passes every port shares, run over a
  * source's picture once a frame, keeping the signal from one frame to the next for the glow,
  * which OBS's own shader filters cannot. A port of J. Kyle Pittman's CRTSim, from
- * https://github.com/aizumanga/CRTSim-Renderer.
+ * https://github.com/Crativel/CRTSim-Renderer.
  *
  * Each frame the source is drawn into a texture, resized to the signal when the signal's size
  * differs, then prepared, composited over the last frame's signal, drawn on the glass and the

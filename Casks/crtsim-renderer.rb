@@ -2,10 +2,10 @@ cask "crtsim-renderer" do
   version "1.8.4"
   sha256 "6dbb2f997366c75a4a8fed26c9e6d1c3977c98318eb4a2cc65a9f43a8302598f"
 
-  url "https://github.com/aizumanga/CRTSim-Renderer/releases/download/v#{version}/CRTSim-Renderer-v#{version}-macos-arm64.tar.gz"
+  url "https://github.com/Crativel/CRTSim-Renderer/releases/download/v#{version}/CRTSim-Renderer-v#{version}-macos-arm64.tar.gz"
   name "CRTSim Renderer"
   desc "Renders images and video through CRTSim, a simulated CRT television"
-  homepage "https://github.com/aizumanga/CRTSim-Renderer"
+  homepage "https://github.com/Crativel/CRTSim-Renderer"
 
   livecheck do
     url :url

@@ -5,7 +5,7 @@
 ringing, a signal whose glow persists from frame to frame, the curved glass and its bezel (ray-traced, from the
 original meshes), the shadow mask, lighting, edge reflections and bloom.
 
-This is the renderer behind [CRTSim Renderer](https://github.com/aizumanga/CRTSim-Renderer), its desktop and
+This is the renderer behind [CRTSim Renderer](https://github.com/Crativel/CRTSim-Renderer), its desktop and
 web apps and its command line. It is not an official product and is not endorsed by Pittman; please support
 him by buying [his games](https://store.steampowered.com/developer/MinorKeyGames).
 

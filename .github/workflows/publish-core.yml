@@ -45,7 +45,7 @@ jobs:
           for crate in crtsim-core crtsim-bevy; do
             version="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c "import json, sys; print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name'] == '$crate'))")"
             test "$RELEASE_TAG" = "v$version" || { echo "Tag $RELEASE_TAG does not name $crate $version"; exit 1; }
-            agent='crtsim-core publish workflow (github.com/aizumanga/CRTSim-Renderer)'
+            agent='crtsim-core publish workflow (github.com/Crativel/CRTSim-Renderer)'
             key="${crate#crtsim-}"
             # Trusted publishing cannot make a crate: its first version takes a person's token.
             if [ "$(curl -s -o /dev/null -w '%{http_code}' -A "$agent" "https://crates.io/api/v1/crates/$crate")" = 404 ]; then

@@ -1,7 +1,7 @@
 // CC0. What every pass of the Godot port reads, and how the passes every port of CRTSim
 // Renderer shares, in passes/, read it: CRTSimEffect binds the same uniforms for each pass,
 // which draws into its own target from pass_input. A port of J. Kyle Pittman's CRTSim, from
-// https://github.com/aizumanga/CRTSim-Renderer.
+// https://github.com/Crativel/CRTSim-Renderer.
 
 // The sizes, the frame and every parameter, as one block CRTSimEffect fills each frame;
 // written by the exporter.

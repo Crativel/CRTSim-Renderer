@@ -1,6 +1,6 @@
 # CRTSim Renderer for OBS Studio
 
-The CRT of [CRTSim Renderer](https://github.com/aizumanga/CRTSim-Renderer) as an OBS filter: the
+The CRT of [CRTSim Renderer](https://github.com/Crativel/CRTSim-Renderer) as an OBS filter: the
 composite signal with its artifacts and glow, the shadow mask, the curved glass, its bezel and
 their lighting, and bloom, drawn over any source as it streams or records. It is a port of
 J. Kyle Pittman's CRTSim, the effect from *Super Win the Game*, and like it is dedicated to the

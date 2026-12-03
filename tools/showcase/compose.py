@@ -159,7 +159,7 @@ SUBS = {
     "outro":   None,
 }
 BRAND = small_text("C R T S I M  —  R E N D E R E R", 28, (180, 160, 240), "Inter-Bold.otf")
-URL = chip("github.com/aizumanga/CRTSim-Renderer", YELLOW, size=38)
+URL = chip("github.com/Crativel/CRTSim-Renderer", YELLOW, size=38)
 CREDIT1 = small_text("Built on J. Kyle Pittman's public CRTSim (CC0)", 30, (210, 200, 240))
 CREDIT2 = small_text("Unofficial · Images · Video · GIF · RetroArch", 30, (170, 160, 210))
 TAG_RAW = chip("RAW", (200, 200, 200), size=34)

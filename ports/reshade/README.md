@@ -1,6 +1,6 @@
 # CRTSim Renderer for ReShade
 
-The CRT of [CRTSim Renderer](https://github.com/aizumanga/CRTSim-Renderer) as a ReShade effect:
+The CRT of [CRTSim Renderer](https://github.com/Crativel/CRTSim-Renderer) as a ReShade effect:
 the composite signal with its artifacts and glow, the shadow mask, the curved glass, its bezel and
 their lighting, and bloom, drawn over a game as it plays. It is a port of J. Kyle Pittman's
 CRTSim, the effect from *Super Win the Game*, and like it is dedicated to the public domain
