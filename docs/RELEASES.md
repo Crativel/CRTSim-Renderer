@@ -1,5 +1,11 @@
 # Portable releases (Phase 4)
 
+## v1.8.5
+
+- **New repository owner.** The repository now lives under `Crativel`. The app's update check, the
+  AppImage update information, the Scoop bucket, the Homebrew tap (`brew tap Crativel/crtsim`) and
+  the crates' metadata point there; earlier versions keep working through GitHub's redirect.
+
 ## v1.8.4
 
 - **The OBS filter in OBS's Flatpak.** The Linux filter named Ubuntu's `libobs.so.0`, which the
