@@ -6,26 +6,28 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <title>CRTSim Renderer</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #a9c4dc; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #110a1e; }
   /* The height a phone's browser shows, which grows and shrinks with its address bar. */
   @supports (height: 100dvh) { html, body { height: 100dvh; } }
   /* Every touch is the app's: no page scrolling, pinch or double-tap zoom over it. */
   canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
   #notice {
     position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-    padding: 16px; font: 15px/1.55 Verdana, "DejaVu Sans", sans-serif; color: #1b314d;
+    padding: 16px; font: 15px/1.55 Verdana, "DejaVu Sans", sans-serif; color: #ece4da;
+    /* The first of the app's themes: dusk, with the last of the sun along the bottom. */
+    background: linear-gradient(#110a1e, #1d1036 55%, #3a1746 82%, #6d2550 94%, #9c3a50);
   }
   #notice section {
-    max-width: 560px; background: #cadded; border: 1px solid #6085ae; border-radius: 6px;
-    box-shadow: 0 5px 14px #0003; overflow: hidden;
+    max-width: 560px; background: #291d42; border: 1px solid #6fe8d8; border-radius: 1px;
+    box-shadow: 0 0 3px #e9fffb, 0 0 34px #6fe8d866; overflow: hidden;
   }
   #notice h1 {
     margin: 0; padding: 8px 14px; font-size: 16px; font-weight: normal; text-align: center;
-    background: #d8aacc; color: #1b314d;
+    background: #1d5a60; color: #e9fffb; text-shadow: 0 0 9px #6fe8d8;
   }
   #notice div { padding: 12px 18px 16px; }
-  #notice code { background: #e1ebf5; padding: 1px 4px; border-radius: 3px; }
-  #notice a { color: #3277ba; }
+  #notice code { background: #120b20; padding: 1px 4px; border-radius: 3px; }
+  #notice a { color: #8ff0e0; }
   [hidden] { display: none !important; }
 </style>
 </head>

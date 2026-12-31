@@ -546,7 +546,7 @@ static void crtsim_render(void *data, gs_effect_t *unused)
 }
 
 /* Not static: the headless test (test/render.c) ticks the filter through it. */
-struct obs_source_info crtsim_filter = {
+EXPORT struct obs_source_info crtsim_filter = {
 	.id = "crtsim_renderer_filter",
 	.type = OBS_SOURCE_TYPE_FILTER,
 	.output_flags = OBS_SOURCE_VIDEO,
