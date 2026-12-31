@@ -1,5 +1,5 @@
 {
-    "version": "1.8.5",
+    "version": "1.9.0",
     "description": "Renders images and video through J. Kyle Pittman's CRTSim, a simulated CRT television.",
     "homepage": "https://github.com/Crativel/CRTSim-Renderer",
     "license": "CC0-1.0",
@@ -12,8 +12,8 @@
     },
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Crativel/CRTSim-Renderer/releases/download/v1.8.5/CRTSim-Renderer-v1.8.5-windows-x86_64.zip",
-            "hash": "5512d1f6d40f3f21df8b8bd872ec5d2f5fdaba5d2d74ba0b58cb229aa1980d87"
+            "url": "https://github.com/Crativel/CRTSim-Renderer/releases/download/v1.9.0/CRTSim-Renderer-v1.9.0-windows-x86_64.zip",
+            "hash": "642823cd121f10eec5a8a73808db401a02fcb4d777cd9461c8d9e75f26d4c9d7"
         }
     },
     "bin": "crtsim.exe",
