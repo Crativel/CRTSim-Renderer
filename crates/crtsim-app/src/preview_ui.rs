@@ -125,7 +125,7 @@ impl App {
         }
         if let Some(audition) = self.preview.audition() {
             ui.colored_label(
-                ui.visuals().selection.bg_fill,
+                theme::look(ui.ctx()).accent,
                 format!(
                     "Previewing {audition} — click it to apply, or move away to return to your \
                      settings"
@@ -194,8 +194,10 @@ impl App {
                     );
                 }
             });
-        self.video_controls(ui);
-        self.live_controls(ui);
+        chrome::desk(ui, |ui| {
+            self.video_controls(ui);
+            self.live_controls(ui);
+        });
     }
 
     /// What changed since the look pinned, beneath the comparison.

@@ -21,6 +21,7 @@ mod gallery_ui;
 mod incoming;
 mod interface;
 mod lane;
+mod light;
 mod live;
 mod look_link;
 mod lut_gallery;
@@ -33,6 +34,7 @@ mod playback;
 mod preview;
 mod preview_ui;
 mod project;
+mod scene;
 mod screen;
 mod session;
 mod settings_ui;
@@ -106,6 +108,8 @@ struct App {
     worker_thread: Option<std::thread::JoinHandle<()>>,
     store: Option<app_data::Store>,
     theme: theme::Theme,
+    /// The light through the window as the app opens or its theme changes.
+    strike: light::Strike,
     /// How much the interface moves, and the sounds it makes.
     interface: interface::Interface,
     /// Whether the interface is up. A browser plays no sound before the person's first click,
@@ -186,6 +190,9 @@ struct App {
     smoke: Option<Smoke>,
 }
 
+/// How far the scenery shows past the picture's controls at every edge.
+const SURROUND: f32 = 12.;
+
 /// With Ctrl, or Command on macOS: open a file, save the project, export a PNG.
 const SHORTCUT_OPEN: egui::Key = egui::Key::O;
 const SHORTCUT_SAVE: egui::Key = egui::Key::S;
@@ -261,12 +268,12 @@ impl App {
             Some(Ok(None)) | None => theme::Theme::default(),
             Some(Err(e)) => {
                 storage_error = Some(format!(
-                    "Could not load the saved theme: {e:#}. Using Sky Diary."
+                    "Could not load the saved theme: {e:#}. Using {}.",
+                    theme::Theme::default().name()
                 ));
                 theme::Theme::default()
             }
         };
-        ctx.set_fonts(theme::fonts());
         theme.apply(ctx);
         let interface = match store.as_ref().map(app_data::Store::interface) {
             Some(Ok(interface)) => interface,
@@ -280,6 +287,10 @@ impl App {
             None => interface::Interface::default(),
         };
         interface.apply(ctx);
+        let mut strike = light::Strike::default();
+        if smoke.is_none() {
+            strike.now(ctx);
+        }
         let colors = match store.as_ref().map(app_data::Store::colors) {
             Some(Ok(colors)) => colors,
             Some(Err(e)) => {
@@ -318,6 +329,7 @@ impl App {
             worker_thread,
             store,
             theme,
+            strike,
             interface,
             booted: !(cfg!(target_arch = "wasm32") && interface.sounds.on),
             interface_saved: interface,
@@ -767,22 +779,18 @@ impl eframe::App for App {
             }
         }
         // A modal file dialog freezes edits so its eventual result uses the displayed settings.
+        let look = self.theme.look();
+        let working = self.preview.rendering_settled() || self.lane.is_working();
+        let moment = scene::moment(ctx, look.scene, working);
         egui::Panel::top("toolbar").exact_size(42.).show(ui, |ui| {
-            let rect = ui.max_rect();
-            chrome::gradient(
-                ui.painter(),
-                rect,
-                ui.visuals().extreme_bg_color,
-                ui.visuals().panel_fill,
-            );
-            chrome::bevel(ui, rect);
+            chrome::toolbar(ui, look);
             ui.add_enabled_ui(!self.show_welcome, |ui| self.toolbar(ui, ctx));
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 chrome::status_light(
                     ui,
-                    self.preview.rendering_settled() || self.lane.is_working(),
+                    working,
                     self.notices.any_error() || self.preview.error.is_some(),
                 );
                 ui.label(&self.status);
@@ -816,21 +824,16 @@ impl eframe::App for App {
                 .min_size(280.)
         };
         settings.resizable(true).show(ui, |ui| {
+            look.scene.panel(ui, ui.max_rect().expand(8.), look);
             ui.add_enabled_ui(!self.modal_open(), |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
             });
         });
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(16, 35, 55))
-                    .inner_margin(12.)
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        egui::Color32::from_rgb(75, 117, 155),
-                    )),
-            )
+            .frame(egui::Frame::NONE.inner_margin(SURROUND))
             .show(ui, |ui| {
+                let around = ui.max_rect().expand(SURROUND);
+                look.scene.paint(ui, around, look, moment);
                 chrome::preview_style(ui);
                 ui.add_enabled_ui(!self.modal_open(), |ui| self.preview(ui));
             });
@@ -847,6 +850,7 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.updates_window(ctx);
+        self.strike.paint(ctx, look.light.halo);
         self.tick_preview(ctx);
         self.save_interface(ctx);
         self.hear(ctx);

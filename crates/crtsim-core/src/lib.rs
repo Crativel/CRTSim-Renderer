@@ -30,6 +30,7 @@ pub mod textures {
 
 use anyhow::{ensure, Context, Result};
 use config::{ColorMode, Config};
+pub use gpu::hold_submissions;
 use gpu::{Readback, Target, FORMAT};
 use image::RgbaImage;
 use params::{Params, Uniforms, BATCH, PARAMS_SIZE, SURFACE_SLOT};
@@ -516,7 +517,7 @@ impl Renderer {
             sequence.tick += 1;
             // Report completed GPU work, not just command encoding. Small batches keep overhead bounded.
             if (step + 1) % BATCH == 0 || step + 1 == ticks {
-                self.queue.submit(Some(encoder.finish()));
+                gpu::submit(&self.queue, encoder);
                 gpu::finished(&self.device, &self.queue).await?;
                 gpu::yield_now().await;
                 report(
@@ -536,7 +537,7 @@ impl Renderer {
             &params,
             c,
         );
-        self.queue.submit(Some(encoder.finish()));
+        gpu::submit(&self.queue, encoder);
         ensure!(!cancelled(), "Render cancelled");
         Ok(())
     }
@@ -1065,7 +1066,7 @@ impl Renderer {
             texture.as_image_copy(),
             gpu::extent(final_target.width, final_target.height),
         );
-        self.queue.submit(Some(encoder.finish()));
+        gpu::submit(&self.queue, encoder);
         PreviewFrame {
             texture,
             width: final_target.width,

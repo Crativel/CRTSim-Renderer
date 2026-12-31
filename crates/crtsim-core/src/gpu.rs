@@ -3,6 +3,7 @@
 
 use anyhow::{ensure, Context, Result};
 use image::RgbaImage;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The 8-bit format of the signal, its history and the final image.
 pub(crate) const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -91,6 +92,25 @@ pub(crate) fn extent(width: u32, height: u32) -> wgpu::Extent3d {
     }
 }
 
+/// Held while a renderer submits work, and by whoever needs the device to stay idle.
+static SUBMITTING: Mutex<()> = Mutex::new(());
+
+/// Keeps every renderer from submitting work until the guard is dropped, for an application
+/// that shares its device with one on another thread. wgpu gives a window its surface only once
+/// the device is idle, and fails if work arrives while it waits; hold this around that. The
+/// thread that holds it must not render.
+pub fn hold_submissions() -> MutexGuard<'static, ()> {
+    // It guards no data, so a thread that panicked holding it left nothing broken.
+    SUBMITTING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Submits what `encoder` recorded, unless and until submissions are held.
+pub(crate) fn submit(queue: &wgpu::Queue, encoder: wgpu::CommandEncoder) {
+    let commands = encoder.finish();
+    let _turn = hold_submissions();
+    queue.submit(Some(commands));
+}
+
 /// A buffer a target of one size is copied into to be read on the CPU. Rows are padded to the
 /// 256-byte alignment copies require.
 pub(crate) struct Readback {
@@ -138,7 +158,7 @@ impl Readback {
             },
             extent(target.width, target.height),
         );
-        queue.submit(Some(encoder.finish()));
+        submit(queue, encoder);
         let slice = self.buffer.slice(..);
         let (mapped, map) = futures_channel::oneshot::channel();
         slice.map_async(wgpu::MapMode::Read, move |r| {

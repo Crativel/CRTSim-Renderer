@@ -199,6 +199,7 @@ jobs:
           python -c "import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest() != sys.argv[2])" build/obs.zip "$OBS_WINDOWS_SHA256"
           python -m zipfile -e build/obs.zip build/obs-windows
           cp build/obs/Release/crtsim-obs-render.exe build/obs-windows/bin/64bit/
+          mkdir -p build/obs-check
           ./target/release/crtsim.exe obs-plugin-data --output-dir build/obs-check/data
           python tools/check_obs_filter.py build/obs-windows/bin/64bit/crtsim-obs-render.exe build/obs/Release/crtsim-renderer.dll build/obs-check
       - name: Build the filter

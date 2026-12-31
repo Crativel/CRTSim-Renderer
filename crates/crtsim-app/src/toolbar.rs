@@ -9,7 +9,7 @@ impl App {
             chrome::monitor(ui);
             // A phone's screen has room for the menus or the name, not both.
             if !chrome::narrow(ctx) {
-                ui.label(egui::RichText::new("CRTSim Renderer").strong().size(17.));
+                chrome::title(ui);
             }
             ui.separator();
             ui.add_enabled_ui(self.can_start_work(), |ui| {
@@ -147,12 +147,17 @@ impl App {
                     ui.label("Interface theme");
                     let mut selected = self.theme;
                     for theme in theme::Theme::ALL {
-                        ui.selectable_value(&mut selected, theme, theme.name())
-                            .on_hover_text(theme.description());
+                        ui.horizontal(|ui| {
+                            chrome::swatch(ui, theme.look());
+                            ui.selectable_value(&mut selected, theme, theme.name())
+                                .on_hover_text(theme.description());
+                        });
                     }
                     if selected != self.theme {
                         self.theme = selected;
                         self.theme.apply(ctx);
+                        self.interface.apply(ctx);
+                        self.strike.now(ctx);
                         if let Some(store) = &self.store {
                             if let Err(e) = store.set_theme(self.theme) {
                                 self.notices.failed(

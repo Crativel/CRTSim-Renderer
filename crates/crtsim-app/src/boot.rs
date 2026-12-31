@@ -9,10 +9,12 @@ use eframe::egui::{self, Color32, Stroke};
 /// start.
 pub fn power_button(ui: &mut egui::Ui) -> bool {
     let visuals = ui.visuals().clone();
-    let accent = visuals.selection.bg_fill;
+    let accent = crate::theme::look(ui.ctx()).accent;
     let area = ui.max_rect();
     let painter = ui.painter().clone();
-    crate::chrome::gradient(&painter, area, visuals.panel_fill, visuals.extreme_bg_color);
+    let look = crate::theme::look(ui.ctx());
+    // The scenery of the theme it will start in.
+    look.scene.paint(ui, area, look, Default::default());
 
     // The computer's front: a plate with the button in it.
     let plate = egui::Rect::from_center_size(area.center(), egui::vec2(260., 300.));
@@ -28,7 +30,7 @@ pub fn power_button(ui: &mut egui::Ui) -> bool {
         plate.center_top() + egui::vec2(0., 34.),
         egui::Align2::CENTER_CENTER,
         "CRTSim Renderer",
-        egui::FontId::proportional(20.),
+        crate::theme::heading(ui.ctx(), 20.),
         visuals.strong_text_color(),
     );
 
@@ -60,7 +62,8 @@ pub fn power_button(ui: &mut egui::Ui) -> bool {
     // The button sinks while held.
     let face = center + egui::vec2(0., if held { 2. } else { 0. });
     if lit {
-        painter.circle_filled(center, radius + 7., accent.gamma_multiply(0.25));
+        // The surround is dark in every theme, so its light is added.
+        crate::light::pool(&painter, center, radius * 2.6, look.light.halo, 0.9);
     }
     painter.circle_filled(
         center + egui::vec2(0., 3.),

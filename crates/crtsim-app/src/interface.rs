@@ -9,10 +9,10 @@ use eframe::egui;
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Effects {
     #[default]
-    /// Meters ease, switches slide, and the preview's screen switches on and flickers with
-    /// static as a set's would.
+    /// Meters ease, switches slide, the scenery moves, and the preview's screen switches on and
+    /// flickers with static as a set's would.
     Full,
-    /// Meters ease and switches slide, but the preview's screen stays still.
+    /// Meters ease and switches slide, but the scenery and the preview's screen stay still.
     Reduced,
     /// Nothing moves that need not.
     Off,
@@ -39,8 +39,10 @@ impl Effects {
 
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Full => "Meters ease and switches slide; the preview switches on like a set.",
-            Self::Reduced => "Meters ease and switches slide; the preview stays still.",
+            Self::Full => "Meters ease, scenery moves, and the preview switches on like a set.",
+            Self::Reduced => {
+                "Meters ease and switches slide; the scenery and the preview stay still."
+            }
             Self::Off => "Nothing moves that need not.",
         }
     }
@@ -53,7 +55,7 @@ impl Effects {
         }
     }
 
-    /// Whether the preview plays its screen's power-on and static.
+    /// Whether the scenery moves, and the preview plays its screen's power-on and static.
     pub fn screen(self) -> bool {
         self == Self::Full
     }
