@@ -24,9 +24,15 @@ pollster = "0.3"
 # A clock that works in a browser, where std's panics; std's elsewhere.
 web-time = "1"
 
-# The titles of an X11 desktop's windows, for live input.
+# For live input: the titles of an X11 desktop's windows, and a Wayland desktop's own sharing of
+# its screen, asked for through its portal, as the file dialogs are, and read through PipeWire's
+# library, found when it is needed.
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = "0.13"
+ashpd = { version = "0.8", default-features = false, features = ["async-std"] }
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+libloading = "0.8"
 
 # The same on Windows.
 [target.'cfg(windows)'.dependencies]

@@ -60,7 +60,7 @@ The desktop also saves a recoverable session every two seconds and on exit. **Pr
 projects and lists the ten most recent projects. Recovery restores edits and leaves the export queue paused.
 See the [v0.2 workflow guide](docs/WORKFLOW.md) for playback, framing, LUTs, projects and batch exports.
 
-The interface has seven themes, each with its own scenery behind the picture, lettering, section plates and meters:
+The interface has seven themes, each with its own scenery, media player around the picture, lettering, section plates and meters:
 
 - **Wired**, the default: power lines humming at dusk, stained violet shadows and light that burns through them.
 - **Backlit Cel**: a painted night by the sea with pink and gold shone through the cel, moon, water and all.

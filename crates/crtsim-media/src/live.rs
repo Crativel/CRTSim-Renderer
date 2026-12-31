@@ -3,8 +3,8 @@
 //! skips frames instead of showing them late.
 //!
 //! Which capture FFmpeg offers depends on the system: Video4Linux and X11 on Linux, DirectShow
-//! and GDI on Windows, and AVFoundation on macOS. X11's capture sees no Wayland windows, so a
-//! Wayland session offers its cameras alone.
+//! and GDI on Windows, and AVFoundation on macOS. It sees no Wayland windows, so a Wayland
+//! desktop is asked to share its screen or a window itself, as a browser or OBS asks it.
 use crate::{process::Process, tools::Tool};
 use anyhow::{ensure, Context, Result};
 use image::RgbaImage;
@@ -18,6 +18,14 @@ use std::{
     thread::JoinHandle,
 };
 
+#[cfg(target_os = "linux")]
+mod pipewire;
+#[cfg(target_os = "linux")]
+mod portal;
+
+/// What opening a live input says when its desktop asked what to share and was told nothing.
+pub const NOT_CHOSEN: &str = "No screen or window was chosen";
+
 /// The longest side a capture is read at. The CRT's signal is far smaller, and a 4K screen's
 /// every frame through a pipe is a gigabyte and more a second.
 const LONGEST: u32 = 1920;
@@ -28,16 +36,26 @@ pub enum InputKind {
     Camera,
     Screen,
     Window,
+    /// A screen or window that the desktop asks for in a dialog of its own when it is opened.
+    Shared,
 }
 
 /// Something on this computer that can be watched live.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct LiveInput {
     /// What the system calls it.
     pub name: String,
     pub kind: InputKind,
-    /// FFmpeg's arguments that open it.
-    arguments: Vec<OsString>,
+    opens: Opens,
+}
+
+/// How a live input is opened.
+#[derive(Clone, Debug)]
+enum Opens {
+    /// By FFmpeg, with these arguments.
+    Ffmpeg(Vec<OsString>),
+    #[cfg(target_os = "linux")]
+    Portal(portal::Leave),
 }
 
 impl LiveInput {
@@ -45,7 +63,21 @@ impl LiveInput {
         Self {
             name: name.into(),
             kind,
-            arguments: arguments.iter().map(OsString::from).collect(),
+            opens: Opens::Ffmpeg(arguments.iter().map(OsString::from).collect()),
+        }
+    }
+
+    /// Whether FFmpeg captures it, rather than the desktop.
+    pub fn needs_ffmpeg(&self) -> bool {
+        matches!(self.opens, Opens::Ffmpeg(_))
+    }
+
+    #[cfg(test)]
+    fn device(&self) -> Option<&str> {
+        match &self.opens {
+            Opens::Ffmpeg(arguments) => arguments.last()?.to_str(),
+            #[cfg(target_os = "linux")]
+            Opens::Portal(_) => None,
         }
     }
 }
@@ -54,7 +86,12 @@ impl LiveInput {
 /// each time it opens. FFmpeg is run to list cameras where only it knows them.
 pub fn live_inputs() -> Vec<LiveInput> {
     #[cfg(target_os = "linux")]
-    return [linux_cameras(), x11::screens_and_windows()].concat();
+    return [
+        linux_cameras(),
+        portal::shared(),
+        x11::screens_and_windows(),
+    ]
+    .concat();
     #[cfg(windows)]
     return [
         listed("dshow", "dummy", dshow_cameras),
@@ -213,8 +250,9 @@ mod x11 {
     };
 
     pub fn screens_and_windows() -> Vec<LiveInput> {
-        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|name| !name.is_empty());
-        let Some(display) = std::env::var("DISPLAY").ok().filter(|_| !wayland) else {
+        // Under Wayland, X11's screen is black and its windows are only some of those there are.
+        let x11 = !super::portal::session();
+        let Some(display) = std::env::var("DISPLAY").ok().filter(|_| x11) else {
             return vec![];
         };
         let grab = |kind, name: &str, more: &[&str]| {
@@ -334,20 +372,78 @@ fn windows_titles() -> Vec<LiveInput> {
 }
 
 /// A live input open. Dropping it stops the capture.
-pub struct Live {
+pub struct Live(Capture);
+
+enum Capture {
+    Ffmpeg(Piped),
+    #[cfg(target_os = "linux")]
+    Portal(portal::Shared, Newest),
+}
+
+impl Live {
+    /// Starts capturing `input`, until `cancel` or a drop. One the desktop shares is asked for
+    /// first, which takes as long as the person does.
+    pub fn open(input: &LiveInput, cancel: &Arc<AtomicBool>) -> Result<Self> {
+        Ok(Self(match &input.opens {
+            Opens::Ffmpeg(arguments) => Capture::Ffmpeg(Piped::open(arguments, cancel)?),
+            #[cfg(target_os = "linux")]
+            Opens::Portal(leave) => {
+                let newest = Newest::default();
+                Capture::Portal(portal::Shared::open(leave, &newest, cancel)?, newest)
+            }
+        }))
+    }
+
+    /// The newest frame, if one has come since the last was taken. An error once the capture
+    /// has ended, as when its window has closed.
+    pub fn newest(&mut self) -> Result<Option<RgbaImage>> {
+        match &mut self.0 {
+            Capture::Ffmpeg(piped) => piped.newest(),
+            #[cfg(target_os = "linux")]
+            Capture::Portal(shared, newest) => {
+                if let Some(raw) = newest.take() {
+                    let picture = raw.picture(LONGEST);
+                    let picture = picture.context("The shared picture has no size")?;
+                    crtsim_core::config::validate_size(picture.dimensions())?;
+                    return Ok(Some(picture));
+                }
+                shared.check()?;
+                Ok(None)
+            }
+        }
+    }
+}
+
+/// The newest frame a desktop has shared, until it is taken.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+struct Newest(Arc<Mutex<Option<pipewire::Raw>>>);
+
+#[cfg(target_os = "linux")]
+impl Newest {
+    fn put(&self, raw: pipewire::Raw) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(raw);
+    }
+
+    fn take(&self) -> Option<pipewire::Raw> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
+    }
+}
+
+/// A capture FFmpeg makes, read from its pipe.
+struct Piped {
     process: Process,
     newest: Arc<Mutex<Option<RgbaImage>>>,
     ended: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
 }
 
-impl Live {
-    /// Starts capturing `input`, until `cancel` or a drop.
-    pub fn open(input: &LiveInput, cancel: &Arc<AtomicBool>) -> Result<Self> {
+impl Piped {
+    fn open(arguments: &[OsString], cancel: &Arc<AtomicBool>) -> Result<Self> {
         let mut command = Tool::Ffmpeg.command();
         // Nothing is held back to look ahead in: a frame is of use only now.
         command.args(["-fflags", "nobuffer", "-flags", "low_delay"]);
-        command.args(&input.arguments);
+        command.args(arguments);
         let scale = format!(
             "scale=w='if(gte(iw,ih),min(iw,{LONGEST}),-2)':h='if(gte(iw,ih),-2,min(ih,{LONGEST}))'"
         );
@@ -378,9 +474,7 @@ impl Live {
         })
     }
 
-    /// The newest frame, if one has come since the last was taken. An error once the capture
-    /// has ended, as when its window has closed.
-    pub fn newest(&mut self) -> Result<Option<RgbaImage>> {
+    fn newest(&mut self) -> Result<Option<RgbaImage>> {
         if let Some(frame) = self.newest.lock().unwrap().take() {
             return Ok(Some(frame));
         }
@@ -392,7 +486,7 @@ impl Live {
     }
 }
 
-impl Drop for Live {
+impl Drop for Piped {
     fn drop(&mut self) {
         self.process.kill();
         if let Some(reader) = self.reader.take() {
@@ -477,10 +571,7 @@ mod tests {
             let cameras = dshow_cameras(printed);
             assert_eq!(cameras.len(), 1, "{cameras:?}");
             assert_eq!(cameras[0].name, "USB Camera");
-            assert_eq!(
-                cameras[0].arguments.last(),
-                Some(&"video=USB Camera".into())
-            );
+            assert_eq!(cameras[0].device(), Some("video=USB Camera"));
         }
     }
 
@@ -500,7 +591,7 @@ mod tests {
                 (InputKind::Screen, "Screen 0")
             ]
         );
-        assert_eq!(devices[0].arguments.last(), Some(&"1:none".into()));
+        assert_eq!(devices[0].device(), Some("1:none"));
     }
 
     /// FFmpeg's test pattern stands in for a device.
@@ -539,5 +630,36 @@ mod tests {
         };
         assert!(frames > 3, "{frames}");
         assert_eq!(end, "The live input has ended");
+    }
+
+    /// Whatever the desktop gives when it is asked: run it where the portal asks nobody, or
+    /// choose something in its dialog.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a Wayland session with a screen-sharing portal"]
+    fn a_wayland_desktop_shares_its_screen() {
+        let inputs = live_inputs();
+        let shared = inputs.iter().find(|input| input.kind == InputKind::Shared);
+        let shared = shared.expect("this desktop shares nothing");
+        assert!(!shared.needs_ffmpeg());
+        let cancel = Arc::new(AtomicBool::new(false));
+        for again in [false, true] {
+            let mut live = Live::open(shared, &cancel).unwrap();
+            let started = std::time::Instant::now();
+            let frame = loop {
+                if let Some(frame) = live.newest().unwrap() {
+                    break frame;
+                }
+                assert!(started.elapsed().as_secs() < 20, "no frame came");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert!(frame.width().max(frame.height()) <= LONGEST);
+            if let Some(folder) = std::env::var_os("CRTSIM_TEST_OUTPUT") {
+                let file = format!("shared-{again}.png");
+                frame
+                    .save(std::path::Path::new(&folder).join(file))
+                    .unwrap();
+            }
+        }
     }
 }

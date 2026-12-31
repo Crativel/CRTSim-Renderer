@@ -1,5 +1,14 @@
 # Portable releases (Phase 4)
 
+## Unreleased
+
+- **The picture has a player.** The preview is the screen of an early-2000s media player, in a skin
+  of its own for each theme, so its black no longer lies raw against the scenery at some window
+  sizes. The display under it says what is playing, its size and its zoom. Wired's dusk is dimmer.
+- **Live input on Wayland.** **File → Live input → Screen or window…** has the desktop ask what to
+  share, through its portal and PipeWire, without FFmpeg.
+- **Fixed:** the live input menu said it was still looking when it had found nothing.
+
 ## v1.9.0
 
 - **The interface, redrawn.** Seven themes built on the backlit shots of 1990s cel animation: what is

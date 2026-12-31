@@ -2355,11 +2355,15 @@ name = "crtsim-media"
 version = "1.9.0"
 dependencies = [
  "anyhow",
+ "ashpd",
  "crc32fast",
  "crtsim-core",
+ "futures-channel",
+ "futures-util",
  "gif",
  "image 0.24.9",
  "image-webp",
+ "libloading",
  "png 0.17.16",
  "pollster 0.3.0",
  "re_mp4",

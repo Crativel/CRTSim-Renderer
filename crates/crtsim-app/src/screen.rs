@@ -43,7 +43,6 @@ impl Screen {
     /// Draws what the screen is doing over the picture, shown at `picture`.
     pub fn paint(&mut self, ui: &egui::Ui, picture: Rect) {
         let ctx = ui.ctx();
-        crate::scene::framed(ctx, picture);
         if std::mem::take(&mut self.armed) {
             sound::cue(ctx, sound::Sound::PowerOn);
             if interface::effects(ctx).screen() {

@@ -32,6 +32,17 @@ pub enum Input {
     Page,
 }
 
+impl Input {
+    /// Whether opening it asks the person what to show first.
+    pub fn asks(&self) -> bool {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Device(device) => device.kind == crtsim_media::InputKind::Shared,
+            _ => false,
+        }
+    }
+}
+
 /// The settings a live picture renders with, and how large, shared between the interface, which
 /// replaces them as they are edited, and the worker, which takes them as it starts each frame.
 #[derive(Clone)]
