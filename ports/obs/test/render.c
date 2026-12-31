@@ -5,19 +5,24 @@
  *   render PLUGIN DATA LOOK.json OUT.rgba FRAME_SECONDS [W H FRAMES IN.rgba]...
  *
  * Each step shows IN.rgba, W×H, for FRAMES frames, each lasting FRAME_SECONDS; OUT.rgba is the
- * last frame drawn, at the last step's size. It needs an X display, which Xvfb provides, and
- * draws with OpenGL. The video thread never ticks a source while it runs: the test ticks the
+ * last frame drawn, at the last step's size. It draws with OpenGL on an X display, which Xvfb
+ * provides, or on Windows with Direct3D 11, the driver copied beside obs.dll. The video thread never ticks a source while it runs: the test ticks the
  * filter itself, so each frame lasts exactly FRAME_SECONDS. */
 
 #include <obs.h>
 #include <obs-module.h>
-#include <obs-nix-platform.h>
 #include <util/platform.h>
-#include <X11/Xlib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#ifdef _WIN32
+#include <windows.h>
+#define GRAPHICS "libobs-d3d11"
+#else
+#include <obs-nix-platform.h>
+#include <X11/Xlib.h>
+#define GRAPHICS "libobs-opengl"
+#endif
 
 /* A source showing one picture, which the test replaces from step to step. */
 struct picture {
@@ -89,6 +94,20 @@ static uint8_t *read_file(const char *path, size_t size)
 	return bytes;
 }
 
+#ifdef _WIN32
+/* OBS looks for libobs's own shaders from the folder it runs in; the driver runs in a test's, so
+ * it names them from its own, OBS's bin/64bit. */
+static void add_obs_data(void)
+{
+	char path[MAX_PATH + 32];
+	DWORD length = GetModuleFileNameA(NULL, path, MAX_PATH);
+	while (length > 0 && path[length - 1] != '\\')
+		length--;
+	strcpy(path + length, "../../data/libobs/");
+	obs_add_data_path(path);
+}
+#endif
+
 int main(int argc, char **argv)
 {
 	if (argc < 10 || (argc - 6) % 4 != 0) {
@@ -96,6 +115,7 @@ int main(int argc, char **argv)
 				"[W H FRAMES IN.rgba]...\n");
 		return 2;
 	}
+#ifndef _WIN32
 	Display *display = XOpenDisplay(NULL);
 	if (!display) {
 		fprintf(stderr, "no X display\n");
@@ -103,12 +123,16 @@ int main(int argc, char **argv)
 	}
 	obs_set_nix_platform(OBS_NIX_PLATFORM_X11_EGL);
 	obs_set_nix_platform_display(display);
+#endif
 	if (!obs_startup("en-US", NULL, NULL))
 		return 1;
+#ifdef _WIN32
+	add_obs_data();
+#endif
 	/* The video thread ticks every source; at one frame in 1000 seconds it never does while
 	 * the test runs, so the test alone says how long each frame lasts. */
 	struct obs_video_info video = {
-		.graphics_module = "libobs-opengl",
+		.graphics_module = GRAPHICS,
 		.fps_num = 1,
 		.fps_den = 1000,
 		.base_width = 64,

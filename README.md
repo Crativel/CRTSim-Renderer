@@ -222,9 +222,9 @@ The glass and its bezel draw as the app draws them, from the same baked bezel.
   presets for the shipped looks; **Export → ReShade effect…**, or `crtsim export-reshade`, writes
   any look as one. See [`ports/reshade`](ports/reshade).
 - **OBS Studio**, as a filter on any source, keeping the glow between frames. Each release has
-  an `-obs-linux-x86_64.zip` of the plugin built for Linux; elsewhere it builds from
-  [`ports/obs`](ports/obs). **Export → OBS filter…**, or `crtsim export-obs`, writes any look for
-  it.
+  the plugin built for Windows, macOS and Linux, as `-obs-windows-x86_64.zip`,
+  `-obs-macos-universal.zip` and `-obs-linux-x86_64.zip`. **Export → OBS filter…**, or
+  `crtsim export-obs`, writes any look for it. See [`ports/obs`](ports/obs).
 - **Godot 4**, as a compositor effect over a camera's picture, 2D games included, keeping the
   glow between frames. It is in the Godot Asset Library, and each release has a `-godot.zip` of the
   add-on with the shipped looks; **Export → Godot effect…**, or `crtsim export-godot`, writes the add-on

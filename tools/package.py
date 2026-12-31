@@ -1,6 +1,7 @@
 """Package already-built release binaries and their notices. Run from the repository root."""
 import argparse
 import json
+import os
 from pathlib import Path
 
 import licenses as licenses_of
@@ -12,12 +13,14 @@ import zipfile
 parser = argparse.ArgumentParser()
 # `web` packages the web app that tools/build_web.py left in web/dist, for a website to serve.
 # `retroarch` and `reshade` package the shipped looks as those ports' presets, written by the release CLI.
-# `obs-linux-x86_64` packages the OBS filter that CMake built into build/obs, with its data folder.
+# `obs-<system>` packages the OBS filter that CMake built into build/obs, with its data folder.
 # `godot` packages the Godot add-on with the shipped looks, as the Godot Asset Library installs it.
 # `editors-<system>` packages the OpenFX effect and the frei0r filter that Cargo built for that system.
 # `aseprite` packages the Aseprite extension, which runs the command line of a system's package.
 SYSTEMS = ['linux-x86_64', 'windows-x86_64', 'macos-arm64']
-parser.add_argument('--platform', choices=SYSTEMS + ['web', 'retroarch', 'reshade', 'obs-linux-x86_64', 'godot', 'aseprite']
+# OBS runs on Intel Macs too, so its filter is built for both.
+OBS = ['obs-linux-x86_64', 'obs-windows-x86_64', 'obs-macos-universal']
+parser.add_argument('--platform', choices=SYSTEMS + ['web', 'retroarch', 'reshade', 'godot', 'aseprite'] + OBS
                     + [f'editors-{system}' for system in SYSTEMS],
                     required=True)
 parser.add_argument('--version', required=True)
@@ -30,21 +33,30 @@ dist.mkdir(exist_ok=True)
 name = f'CRTSim-Renderer-{args.version}-{args.platform}'
 stage = dist / name
 stage.mkdir()  # Refuse stale/reused staging folders.
-cli = str(root / 'target' / 'release' / 'crtsim')
+cli = str(root / 'target' / 'release' / ('crtsim.exe' if os.name == 'nt' else 'crtsim'))
 # The vendored assets live in the renderer's crate, which embeds them.
 ASSETS = root / 'crates' / 'crtsim-core' / 'assets'
 
 
-if args.platform in ('retroarch', 'reshade', 'obs-linux-x86_64', 'godot'):
+if args.platform in ('retroarch', 'reshade', 'godot', *OBS):
     # One folder to copy where its host looks. The shaders, textures and plugin are CC0 and hold
     # no dependency's code; the plugin links OBS's own library only as OBS loads it. So the
     # package carries only the original assets' sources.
     folder = stage / 'crtsim-renderer'
-    if args.platform == 'obs-linux-x86_64':
-        # Laid out as OBS finds a user's plugins: <name>/bin/64bit beside <name>/data.
-        (folder / 'bin' / '64bit').mkdir(parents=True)
-        shutil.copy2(root / 'build' / 'obs' / 'crtsim-renderer.so', folder / 'bin' / '64bit')
-        subprocess.run([cli, 'obs-plugin-data', '--output-dir', str(folder / 'data')], check=True)
+    if args.platform in OBS:
+        # Laid out as OBS finds a user's plugins: <name>/bin/64bit beside <name>/data, or on
+        # macOS a bundle whose resources are the data.
+        subprocess.run(['cmake', '--install', str(root / 'build' / 'obs'), '--config', 'Release',
+                        '--prefix', str(stage)], check=True)
+        data = folder / 'data'
+        if args.platform == 'obs-macos-universal':
+            bundle = stage / 'crtsim-renderer.plugin'
+            data = bundle / 'Contents' / 'Resources'
+            folder.mkdir()
+        subprocess.run([cli, 'obs-plugin-data', '--output-dir', str(data)], check=True)
+        if args.platform == 'obs-macos-universal':
+            # Ad-hoc signing permits loading on Apple Silicon; it is not Developer ID signing.
+            subprocess.run(['codesign', '--force', '--sign', '-', str(bundle)], check=True)
         shutil.copy2(root / 'ports' / 'obs' / 'README.md', folder)
     else:
         subprocess.run([cli, f'export-{args.platform}', '--output-dir', str(folder)], check=True,
@@ -56,7 +68,7 @@ if args.platform in ('retroarch', 'reshade', 'obs-linux-x86_64', 'godot'):
     shutil.copy2(ASSETS / 'original-crtsim/SOURCES.md', notices / 'ORIGINAL_ASSETS.md')
     archive = dist / (name + '.zip')
     with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as output:
-        for path in sorted(folder.rglob('*')):
+        for path in sorted(stage.rglob('*')):
             if path.is_file():
                 output.write(path, path.relative_to(stage))
     print(archive)
