@@ -1,6 +1,6 @@
 # Portable releases (Phase 4)
 
-## Unreleased
+## v1.9.0
 
 - **The interface, redrawn.** Seven themes built on the backlit shots of 1990s cel animation: what is
   on is light shone through, a white core in a coloured halo, and what is off is flat paint. **Wired**,
