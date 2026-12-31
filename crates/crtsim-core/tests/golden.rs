@@ -326,6 +326,17 @@ fn cases(renderer: &Renderer) -> Vec<(&'static str, RgbaImage)> {
         .signal,
     ));
 
+    // The title screen's static, its warp and its grey glow with it.
+    cases.push((
+        "title-static",
+        render(&Config {
+            static_amount: 0.6,
+            static_title: true,
+            ..base()
+        })
+        .signal,
+    ));
+
     // A backdrop past the bezel's edges, which the goldens' 16:9 frame shows at its sides.
     cases.push((
         "backdrop",

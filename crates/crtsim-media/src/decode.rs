@@ -72,7 +72,8 @@ impl Decoder {
             | Source::Sheet(_)
             | Source::Sequence(_)
             | Source::Still(_)
-            | Source::TestClip => {
+            | Source::TestClip
+            | Source::Attract => {
                 let plan = animated::Plan::new(video, request)?;
                 let (decoding, frames) = animated::Decoding::start(plan, QUEUED_FRAMES, cancel);
                 Self {

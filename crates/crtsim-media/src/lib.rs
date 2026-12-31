@@ -20,8 +20,8 @@ mod webp_writer;
 pub mod zip;
 
 pub use animated::{
-    detect_bytes, image_sequence, probe_bytes, sequence_from_files, still_clip, test_clip,
-    AnimationFormat,
+    attract_clip, detect_bytes, image_sequence, probe_bytes, sequence_from_files, still_clip,
+    test_clip, AnimationFormat,
 };
 pub use animation::{AnimationOptions, AnimationSummary, Dither};
 pub use crtsim_core::Timing;

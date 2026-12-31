@@ -45,10 +45,10 @@ fn scene(canvas: &mut Canvas, frame: i32) -> i32 {
     collected
 }
 
-type Rgb = [u8; 3];
+pub(crate) type Rgb = [u8; 3];
 
-const WIDTH: i32 = SIZE.0 as i32;
-const HEIGHT: i32 = SIZE.1 as i32;
+pub(crate) const WIDTH: i32 = SIZE.0 as i32;
+pub(crate) const HEIGHT: i32 = SIZE.1 as i32;
 /// How far the camera moves each frame, in pixels.
 const SPEED: i32 = 2;
 /// The level's width, which the camera crosses once per loop.
@@ -62,10 +62,10 @@ const TILE: i32 = 16;
 const RUNNER_X: i32 = 72;
 
 /// The picture being drawn. Drawing outside it is ignored.
-struct Canvas(RgbaImage);
+pub(crate) struct Canvas(pub RgbaImage);
 
 impl Canvas {
-    fn put(&mut self, x: i32, y: i32, color: Rgb) {
+    pub fn put(&mut self, x: i32, y: i32, color: Rgb) {
         if (0..WIDTH).contains(&x) && (0..HEIGHT).contains(&y) {
             let [r, g, b] = color;
             self.0.put_pixel(x as u32, y as u32, Rgba([r, g, b, 255]));
@@ -76,7 +76,7 @@ impl Canvas {
 /// A 4x4 ordered dither: a pixel shows the next colour when its entry is below the level, of 16.
 const BAYER: [[i32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
 
-fn dithered(x: i32, y: i32, level: i32) -> bool {
+pub(crate) fn dithered(x: i32, y: i32, level: i32) -> bool {
     BAYER[y.rem_euclid(4) as usize][x.rem_euclid(4) as usize] < level
 }
 

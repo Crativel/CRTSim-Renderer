@@ -262,6 +262,15 @@ pub fn cases() -> Vec<Case> {
                 ..base()
             },
         ),
+        // The title screen's static, its warp and its grey glow with it.
+        still(
+            "title-static",
+            Config {
+                static_amount: 0.6,
+                static_title: true,
+                ..base()
+            },
+        ),
         // A backdrop past the bezel's edges, at the sides of the 16:9 frame.
         still(
             "backdrop",

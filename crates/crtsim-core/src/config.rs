@@ -263,6 +263,11 @@ pub struct Config {
     /// fading to the picture, the picture, and back, over and over at `static_amount`'s
     /// strength. 0 holds the static at `static_amount`.
     pub static_cycle: f32,
+    /// The static is Super Win the Game's title screen's kind rather than a set's between
+    /// channels: noise times a texture of lines, over the picture warped across by six octaves
+    /// of drifting noise, with the glow held at the grey the game holds it at meanwhile. The
+    /// noise, the lines and the drift are this renderer's own; the game's are its content.
+    pub static_title: bool,
     pub color_mode: ColorMode,
     /// Samples the mask from mipmaps, each the average of the level above, and between them,
     /// as the original did: the mask stays smooth where it is drawn smaller than it is. Off
@@ -332,6 +337,7 @@ impl Default for Config {
             screenshot_stills: false,
             static_amount: 0.,
             static_cycle: 0.,
+            static_title: false,
             color_mode: ColorMode::Reference,
             mask_antialias: true,
             interlace: false,
@@ -427,6 +433,14 @@ impl Config {
             palette: Some(Default::default()),
             ..Self::default()
         }
+    }
+
+    /// Puts the title screen's static over the look: at its full strength, clearing to the
+    /// picture and closing over it again every fifteen seconds.
+    pub fn set_title_screen(&mut self) {
+        self.static_amount = 1.;
+        self.static_cycle = crate::attract::CYCLE as f32;
+        self.static_title = true;
     }
 
     /// The colour table prepare applies: the NES palette's when one is set, else the LUT.

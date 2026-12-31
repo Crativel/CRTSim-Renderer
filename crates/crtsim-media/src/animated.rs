@@ -10,7 +10,7 @@ use crate::{
     probe::{Contents, Source, Track, TrackKind, Video},
 };
 use anyhow::{bail, ensure, Context, Result};
-use crtsim_core::{config, test_clip};
+use crtsim_core::{attract, config, test_clip};
 use image::{codecs::gif::GifDecoder, AnimationDecoder, ImageDecoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -431,7 +431,28 @@ fn video(
 /// The video test card: ten seconds of pixel-art gameplay at 60 frames per second, drawn here,
 /// so it opens, plays and exports as an animation does, without a file or FFmpeg to read it.
 pub fn test_clip() -> Video {
-    let fps = test_clip::FPS;
+    // Not a file: what the app calls it.
+    drawn(
+        "Video test card",
+        Source::TestClip,
+        test_clip::FPS,
+        test_clip::FRAMES,
+    )
+}
+
+/// The pictures a television shows when nobody plays, for the title screen's static to cross
+/// between: seven, for fifteen seconds each, drawn here.
+pub fn attract_clip() -> Video {
+    drawn(
+        "Title screen",
+        Source::Attract,
+        attract::FPS,
+        attract::FRAMES,
+    )
+}
+
+/// `frames` frames drawn here at `fps` a second, called `name`.
+fn drawn(name: &str, source: Source, fps: u32, frames: u64) -> Video {
     Video {
         metadata: Default::default(),
         tracks: vec![Track {
@@ -443,18 +464,17 @@ pub fn test_clip() -> Video {
             title: None,
         }],
         start: 0.,
-        // Not a file: what the app calls it.
-        path: "Video test card".into(),
+        path: name.into(),
         size: test_clip::SIZE,
         fps: f64::from(fps),
         rate: format!("{fps}/1"),
-        duration: test_clip::FRAMES as f64 / f64::from(fps),
+        duration: frames as f64 / f64::from(fps),
         audio: false,
         audio_offset: 0.,
         hdr: false,
         stream: 0,
-        frames: Some(test_clip::FRAMES),
-        source: Source::TestClip,
+        frames: Some(frames),
+        source,
         contents: None,
         subtitle: None,
     }
@@ -540,8 +560,8 @@ enum Maker {
     Sequence(Arc<crate::ImageSequence>),
     /// The same picture every time.
     Still(Arc<RgbaImage>),
-    /// Drawn by the video test card.
-    TestClip,
+    /// Drawn by the video test card, or by the title screen's pictures.
+    Drawn(fn(u64) -> RgbaImage),
 }
 
 /// Which frames of a video made here to read, in order, and where they come from. It can move
@@ -563,7 +583,8 @@ impl Plan {
                 maker: Maker::Sheet(sheet.clone()),
                 frames: schedule(sheet.delays(), request)?,
             }),
-            Source::TestClip => Self::steady(Maker::TestClip, video, request),
+            Source::TestClip => Self::steady(Maker::Drawn(test_clip::frame), video, request),
+            Source::Attract => Self::steady(Maker::Drawn(attract::frame), video, request),
             Source::Sequence(sequence) => {
                 Self::steady(Maker::Sequence(sequence.clone()), video, request)
             }
@@ -598,7 +619,7 @@ impl Plan {
             Maker::Sheet(sheet) => Planned(Making::Cut(sheet, self.frames.into_iter())),
             Maker::Sequence(sequence) => Planned(Making::Read(sequence, self.frames.into_iter())),
             Maker::Still(still) => Planned(Making::Same(still, self.frames.len())),
-            Maker::TestClip => Planned(Making::Drawn(self.frames.into_iter())),
+            Maker::Drawn(draw) => Planned(Making::Drawn(draw, self.frames.into_iter())),
         })
     }
 }
@@ -620,7 +641,7 @@ enum Making {
         current: RgbaImage,
     },
     /// Drawn each on its own, so a frame far into the clip is as quick as the first.
-    Drawn(std::vec::IntoIter<usize>),
+    Drawn(fn(u64) -> RgbaImage, std::vec::IntoIter<usize>),
     /// Cut from a sprite sheet each on its own.
     Cut(Arc<crate::Sheet>, std::vec::IntoIter<usize>),
     /// Read from numbered pictures each on its own.
@@ -634,7 +655,7 @@ impl Iterator for Planned {
 
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.0 {
-            Making::Drawn(plan) => plan.next().map(|frame| Ok(test_clip::frame(frame as u64))),
+            Making::Drawn(draw, plan) => plan.next().map(|frame| Ok(draw(frame as u64))),
             Making::Cut(sheet, plan) => plan.next().map(|frame| Ok(sheet.frame(frame))),
             Making::Read(sequence, plan) => plan.next().map(|frame| sequence.frame(frame)),
             Making::Same(still, left) => {

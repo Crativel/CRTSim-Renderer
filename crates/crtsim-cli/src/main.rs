@@ -38,6 +38,10 @@ enum Command {
         input: Option<PathBuf>,
         #[arg(short, long)]
         output: PathBuf,
+        /// Super Win the Game's title screen's static over the picture, every fifteen seconds;
+        /// without --input, over seven pictures drawn for it.
+        #[arg(long)]
+        title_screen: bool,
         /// JSON overrides; omitted fields use the public-reference defaults.
         #[arg(long, conflicts_with = "preset")]
         config: Option<PathBuf>,
@@ -448,6 +452,7 @@ fn render_moving(
             crtsim_media::still_clip(path.into(), picture.into(), moving.hold)?
         }
         Some(path) => crtsim_media::probe(path, &cancel)?.at_rate(moving.sequence_fps)?,
+        None if config.static_title => crtsim_media::attract_clip(),
         None => crtsim_media::test_clip(),
     };
     let timing = match moving.timing {
@@ -665,6 +670,7 @@ fn main() -> Result<()> {
         Command::Render {
             input,
             output,
+            title_screen,
             config,
             preset: preset_name,
             signal,
@@ -709,6 +715,9 @@ fn main() -> Result<()> {
                     PhaseArg::B => Phase::B,
                     PhaseArg::Alternating => Phase::Alternating,
                 };
+            }
+            if title_screen {
+                c.set_title_screen();
             }
             c.validate()?;
             if !matches!(making, Making::Still) {

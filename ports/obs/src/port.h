@@ -24,6 +24,7 @@ static const char *const CRTSIM_PHASE_ITEMS[] = {"stable", "A", "B", "alternatin
 static const char *const CRTSIM_FLIP_ARTIFACTS_ITEMS[] = {"as the public source", "flipped", NULL};
 static const char *const CRTSIM_GLOW_FLOOR_ITEMS[] = {"off", "on", NULL};
 static const char *const CRTSIM_GLOW_PER_FRAME_ITEMS[] = {"by the time a frame lasts", "once a frame", NULL};
+static const char *const CRTSIM_STATIC_TITLE_ITEMS[] = {"a set between channels", "the title screen's", NULL};
 static const char *const CRTSIM_INTERLACE_ITEMS[] = {"off", "on", "auto", NULL};
 static const char *const CRTSIM_FIT_ITEMS[] = {"original", "contain", "cover", "stretch", NULL};
 static const char *const CRTSIM_SCREEN_ONLY_ITEMS[] = {"off", "on", NULL};
@@ -44,6 +45,7 @@ enum crtsim_parameter_index {
 	CRTSIM_FLIP_ARTIFACTS_INDEX,
 	CRTSIM_GLOW_FLOOR_INDEX,
 	CRTSIM_GLOW_PER_FRAME_INDEX,
+	CRTSIM_STATIC_TITLE_INDEX,
 	CRTSIM_INTERLACE_INDEX,
 	CRTSIM_FIT_INDEX,
 	CRTSIM_SCREEN_ONLY_INDEX,
@@ -108,6 +110,7 @@ static const struct crtsim_parameter crtsim_parameters[CRTSIM_PARAMETER_COUNT] =
 	{"CRTSIM_FLIP_ARTIFACTS", "Artifact pattern", 0.0f, 1.0f, 1.0f, 0.0f, CRTSIM_FLIP_ARTIFACTS_ITEMS},
 	{"CRTSIM_GLOW_FLOOR", "Glow floor, as 8-bit history holds it", 0.0f, 1.0f, 1.0f, 0.0f, CRTSIM_GLOW_FLOOR_ITEMS},
 	{"CRTSIM_GLOW_PER_FRAME", "Glow fades", 0.0f, 1.0f, 1.0f, 0.0f, CRTSIM_GLOW_PER_FRAME_ITEMS},
+	{"CRTSIM_STATIC_TITLE", "TV static is", 0.0f, 1.0f, 1.0f, 0.0f, CRTSIM_STATIC_TITLE_ITEMS},
 	{"CRTSIM_INTERLACE", "Interlaced fields", 0.0f, 2.0f, 1.0f, 2.0f, CRTSIM_INTERLACE_ITEMS},
 	{"CRTSIM_FIT", "Fit on the tube", 0.0f, 3.0f, 1.0f, 1.0f, CRTSIM_FIT_ITEMS},
 	{"CRTSIM_SCREEN_ONLY", "Screen only, without the bezel", 0.0f, 1.0f, 1.0f, 0.0f, CRTSIM_SCREEN_ONLY_ITEMS},

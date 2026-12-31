@@ -34,6 +34,8 @@ extends CompositorEffect
 @export_enum("off", "on") var glow_floor: int = 0
 ## Glow fades
 @export_enum("by the time a frame lasts", "once a frame") var glow_per_frame: int = 0
+## TV static is
+@export_enum("a set between channels", "the title screen's") var static_title: int = 0
 ## Interlaced fields
 @export_enum("off", "on", "auto") var interlace: int = 2
 ## Fit on the tube
@@ -147,6 +149,7 @@ const _PARAMETERS: Array[StringName] = [
 	&"flip_artifacts",
 	&"glow_floor",
 	&"glow_per_frame",
+	&"static_title",
 	&"interlace",
 	&"fit",
 	&"screen_only",

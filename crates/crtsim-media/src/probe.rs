@@ -74,6 +74,8 @@ pub enum Source {
     /// The video test card, whose frames are drawn here (`crtsim_core::test_clip`). It has no
     /// file and no other tracks.
     TestClip,
+    /// The title screen's pictures, drawn here too (`crtsim_core::attract`).
+    Attract,
 }
 
 /// A picture shared by every frame of a clip made of it.
@@ -97,6 +99,7 @@ impl Video {
                 | Source::Sequence(_)
                 | Source::Still(_)
                 | Source::TestClip
+                | Source::Attract
         )
     }
 
@@ -137,9 +140,11 @@ impl Video {
                     .get(frame as usize)
                     .map_or(self.duration, |&sample| video.samples[sample].time)
             }
-            Source::Ffmpeg | Source::Sequence(_) | Source::Still(_) | Source::TestClip => {
-                frame as f64 / self.fps
-            }
+            Source::Ffmpeg
+            | Source::Sequence(_)
+            | Source::Still(_)
+            | Source::TestClip
+            | Source::Attract => frame as f64 / self.fps,
         }
         .min(self.duration)
     }
