@@ -1,6 +1,6 @@
 cask "crtsim-renderer" do
-  version "1.8.5"
-  sha256 "ec2f4eded24367d093c2ec44e0bcb615a1af5412a5d02c883d71a2234861c083"
+  version "1.9.0"
+  sha256 "7f742c56ca570f01225aa89fa89d2d75bb1457ae83f4c999ac7f103526c68dac"
 
   url "https://github.com/Crativel/CRTSim-Renderer/releases/download/v#{version}/CRTSim-Renderer-v#{version}-macos-arm64.tar.gz"
   name "CRTSim Renderer"
