@@ -643,9 +643,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "writes the pictures to look at, into CRTSIM_TEST_OUTPUT"]
+    #[ignore = "writes the pictures to look at, into CRTSIM_TEST_OUTPUT or a temporary folder"]
     fn the_pictures_can_be_looked_at() {
-        let folder = std::path::PathBuf::from(std::env::var_os("CRTSIM_TEST_OUTPUT").unwrap());
+        let folder =
+            std::env::var_os("CRTSIM_TEST_OUTPUT").map_or_else(std::env::temp_dir, Into::into);
         for n in 0..PICTURES {
             picture(n)
                 .save(folder.join(format!("attract-{n}.png")))
