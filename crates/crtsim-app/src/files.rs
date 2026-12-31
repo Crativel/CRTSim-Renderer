@@ -233,58 +233,11 @@ pub fn save_port(path: &Path, host: Host, c: &Config) -> Result<()> {
             }
         })
         .collect();
-    let bytes = zip(
-        &format!("{name}{suffix}"),
-        &crtsim_shader_ports::export(host, &[(&name, c)])?,
-    );
-    deliver(path, &bytes, "application/zip")
-}
-
-/// `files` in a zip archive under `folder`, stored uncompressed: the PNGs are compressed
-/// already and the shaders are small, so storing keeps this short and free of dependencies.
-fn zip(folder: &str, files: &[crtsim_shader_ports::File]) -> Vec<u8> {
-    let mut archive = Vec::new();
-    let mut directory = Vec::new();
-    for file in files {
-        let name = format!("{folder}/{}", file.path);
-        let (crc, size) = (crc32(&file.bytes), file.bytes.len() as u32);
-        let offset = archive.len() as u32;
-        // Version 2.0, no flags, stored, a zero time and date; the checksum, sizes and name.
-        let fields = |out: &mut Vec<u8>| {
-            for field in [20_u16, 0, 0, 0, 0] {
-                out.extend_from_slice(&field.to_le_bytes());
-            }
-            for field in [crc, size, size] {
-                out.extend_from_slice(&field.to_le_bytes());
-            }
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(&0_u16.to_le_bytes());
-        };
-        archive.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
-        fields(&mut archive);
-        archive.extend_from_slice(name.as_bytes());
-        archive.extend_from_slice(&file.bytes);
-        directory.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
-        directory.extend_from_slice(&20_u16.to_le_bytes());
-        fields(&mut directory);
-        // No comment, the first disk, no attributes, then where the file's header starts.
-        for field in [0_u16, 0, 0] {
-            directory.extend_from_slice(&field.to_le_bytes());
-        }
-        directory.extend_from_slice(&0_u32.to_le_bytes());
-        directory.extend_from_slice(&offset.to_le_bytes());
-        directory.extend_from_slice(name.as_bytes());
+    let mut zip = crtsim_media::zip::Zip::default();
+    for file in crtsim_shader_ports::export(host, &[(&name, c)])? {
+        zip.add(&format!("{name}{suffix}/{}", file.path), &file.bytes)?;
     }
-    let (start, count) = (archive.len() as u32, files.len() as u16);
-    archive.extend_from_slice(&directory);
-    archive.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
-    for field in [0_u16, 0, count, count] {
-        archive.extend_from_slice(&field.to_le_bytes());
-    }
-    archive.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-    archive.extend_from_slice(&start.to_le_bytes());
-    archive.extend_from_slice(&0_u16.to_le_bytes());
-    archive
+    deliver(path, &zip.finish(), "application/zip")
 }
 
 pub fn save_preset(path: &Path, c: &Config) -> Result<()> {

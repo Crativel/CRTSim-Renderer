@@ -4,7 +4,8 @@
 //! loop from a worker thread.
 //!
 //! Where frames come from is the source's: FFmpeg on the desktop (`decode`), the browser's
-//! decoder on a page, and for animated GIF and WebP and the video test card, `animated`.
+//! decoder on a page, and for animated GIF and WebP, image sequences and the video test card,
+//! `animated`.
 use crate::{
     animated::{self, Planned},
     animation::AnimationPlan,
@@ -348,6 +349,7 @@ pub async fn export_video<S: FrameSource, E: VideoEncoding>(
         rate: &rate,
         start: 0.,
         limit: None,
+        effects: &options.effects,
     };
     let preset = crate::Preset::comment(config, options)?;
     let encoder = encoder(&settings).await?;
@@ -405,14 +407,17 @@ pub(crate) async fn export<S: FrameSource, O: Output>(
         let mut source = open(&span).await?;
         let mut sequence = frames.sequence();
         count = 0;
-        while let Some(frame) = source.next().await? {
+        while let Some(mut frame) = source.next().await? {
             check_cancel(cancel)?;
-            let rendered = render(&mut sequence, &frame, frames.render).await?;
+            let effects = frames.effects.at(count, expected, frames.rate.fps);
+            effects.before(&mut frame);
+            let mut rendered = render(&mut sequence, &frame, frames.render).await?;
             check_cancel(cancel)?;
             ensure!(
                 rendered.dimensions() == frames.size,
                 "Renderer returned the wrong dimensions"
             );
+            effects.after(&mut rendered, &frame, frames.render.filter);
             output.frame(pass, rendered).await?;
             count += 1;
             let done =
@@ -439,6 +444,39 @@ pub(crate) async fn export<S: FrameSource, O: Output>(
         ),
     });
     Ok(made)
+}
+
+/// Exports `video` as numbered pictures at its own rate and the look's full size, into
+/// `output`, which makes files of them or an archive. `open` and `render` are as for an
+/// animation.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each is one part the host supplies"
+)]
+pub async fn export_sequence<S: FrameSource, O: Output>(
+    video: &Video,
+    config: &Config,
+    options: &Options,
+    open: impl AsyncFnMut(&Span) -> Result<S>,
+    render: impl AsyncFnMut(&mut Sequence, &RgbaImage, &Config) -> Result<RgbaImage>,
+    output: O,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(Progress),
+) -> Result<O::Made> {
+    options.validate()?;
+    config.validate_for(video.size)?;
+    let rate = Rate::of(video, options);
+    let frames = export::Frames {
+        video,
+        render: config,
+        timing: options.timing,
+        size: config.output_size(video.size)?,
+        rate: &rate,
+        start: 0.,
+        limit: None,
+        effects: &options.effects,
+    };
+    export(&frames, open, render, output, cancel, progress).await
 }
 
 /// Exports `video` as an animated GIF or WebP without FFmpeg, returning the file.
@@ -567,6 +605,57 @@ mod tests {
             &cancel,
             &|_| {},
         ))
+    }
+
+    #[test]
+    fn a_sequence_is_written_with_its_effects_and_opens_again_as_one() {
+        use crate::{ClipEffects, Reveal, Transition};
+        let config = Config {
+            output: "8x6".into(),
+            ..Config::default()
+        };
+        let options = Options {
+            effects: ClipEffects {
+                intro: Transition::Cut,
+                outro: Transition::Fade,
+                reveal: Reveal::Halves,
+            },
+            ..Options::default()
+        };
+        let red = Arc::new(RgbaImage::from_pixel(4, 3, Rgba([200, 0, 0, 255])));
+        let still = crate::still_clip("art.png".into(), red, 0.1).unwrap();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let zip = pollster::block_on(export_sequence(
+            &still,
+            &config,
+            &options,
+            async |span| frames(&still, span, &cancel),
+            // The CRT stands in as green.
+            async |_, _, _| Ok(RgbaImage::from_pixel(8, 6, Rgba([0, 200, 0, 255]))),
+            crate::Zipped::new(Path::new("art.png")),
+            &cancel,
+            &|_| {},
+        ))
+        .unwrap();
+        // The archive stores its files as they are, so each PNG can be cut straight from it.
+        let names: Vec<usize> = (0..zip.len())
+            .filter(|&at| zip[at..].starts_with(b"\x89PNG"))
+            .collect();
+        let files: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(n, &at)| {
+                let contents = Contents(zip[at..].into());
+                (format!("art_{n}.png").into(), contents)
+            })
+            .collect();
+        let video = crate::sequence_from_files(files, 60.).unwrap();
+        assert_eq!((video.size, video.frames), ((8, 6), Some(6)));
+        let first = frame(&video, 0, &cancel).unwrap();
+        assert_eq!(first.get_pixel(0, 3).0, [200, 0, 0, 255], "the original");
+        assert_eq!(first.get_pixel(7, 3).0, [0, 200, 0, 255], "the CRT");
+        let last = frame(&video, 5, &cancel).unwrap();
+        assert_eq!(last.get_pixel(7, 3).0, [0, 0, 0, 255], "faded out");
     }
 
     #[test]
@@ -772,6 +861,7 @@ mod tests {
             rate: &rate,
             start: 0.,
             limit: None,
+            effects: &Default::default(),
         };
         let cancel = AtomicBool::new(false);
         let last = std::cell::Cell::new(0.);

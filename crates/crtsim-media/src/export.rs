@@ -7,7 +7,8 @@ use crate::{
     jobs::{self, Output, Span},
     plan::ExportPlan,
     process::Process,
-    AnimationFormat, AnimationOptions, Options, Timing, Video,
+    sequence::Pattern,
+    AnimationFormat, AnimationOptions, ClipEffects, Options, Timing, Video,
 };
 use anyhow::{ensure, Context, Result};
 use crtsim_core::{config::Config, Renderer, Sequence};
@@ -92,6 +93,8 @@ pub(crate) struct Frames<'p> {
     pub start: f64,
     /// At most this many seconds.
     pub limit: Option<f64>,
+    /// What is added around the clip.
+    pub effects: &'p ClipEffects,
 }
 
 impl Frames<'_> {
@@ -464,6 +467,89 @@ pub fn export_animation_here(
         &|step| (progress.borrow_mut())(step),
     ))?;
     std::fs::write(output, bytes).with_context(|| format!("Cannot write {}", output.display()))
+}
+
+/// A video's frames as numbered PNGs, rendered on `renderer` without FFmpeg unless the source
+/// needs it: `output` is their pattern, such as `out/walk_%05d.png`, or a name to number after.
+/// The folder is made if it is not there. No file is ever replaced, and none is written until
+/// every frame is.
+pub fn export_sequence(
+    video: &Video,
+    output: &Path,
+    config: &Config,
+    options: &Options,
+    renderer: &Renderer,
+    cancel: &Arc<AtomicBool>,
+    progress: impl FnMut(Progress),
+) -> Result<()> {
+    let numbered = Numbered::start(Pattern::for_output(output))?;
+    let progress = RefCell::new(progress);
+    pollster::block_on(jobs::export_sequence(
+        video,
+        config,
+        options,
+        async |span| jobs::frames(video, span, cancel),
+        async |sequence, frame, config| render_frame(renderer, sequence, frame, config, cancel),
+        numbered,
+        cancel,
+        &|step| (progress.borrow_mut())(step),
+    ))
+}
+
+/// Numbered PNGs being written, in a temporary folder beside where they go.
+struct Numbered {
+    pattern: Pattern,
+    folder: tempfile::TempDir,
+    count: u64,
+}
+
+impl Numbered {
+    fn start(pattern: Pattern) -> Result<Self> {
+        let into = match pattern.folder() {
+            folder if folder.as_os_str().is_empty() => Path::new("."),
+            folder => folder,
+        };
+        std::fs::create_dir_all(into)
+            .with_context(|| format!("Cannot make the folder {}", into.display()))?;
+        ensure!(
+            pattern.files()?.is_empty(),
+            "{} already has files of this sequence; choose another folder or name",
+            into.display()
+        );
+        Ok(Self {
+            folder: tempfile::Builder::new()
+                .prefix(".crtsim-")
+                .tempdir_in(into)?,
+            pattern,
+            count: 0,
+        })
+    }
+}
+
+impl Output for Numbered {
+    type Made = ();
+
+    async fn frame(&mut self, _pass: u32, frame: RgbaImage) -> Result<()> {
+        self.count += 1;
+        let path = self.folder.path().join(self.pattern.name(self.count));
+        std::fs::write(&path, crate::sequence::png(&frame)?)
+            .with_context(|| format!("Cannot write {}", path.display()))
+    }
+
+    async fn finish(self, count: u64, progress: &dyn Fn(Progress)) -> Result<()> {
+        progress(Progress {
+            fraction: 0.97,
+            stage: "Moving the frames into place".into(),
+        });
+        for number in 1..=count {
+            let name = self.pattern.name(number);
+            let to = self.pattern.folder().join(&name);
+            ensure!(!to.exists(), "{} appeared meanwhile", to.display());
+            std::fs::rename(self.folder.path().join(&name), &to)
+                .with_context(|| format!("Cannot write {}", to.display()))?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

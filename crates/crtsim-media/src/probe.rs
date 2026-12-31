@@ -1,5 +1,5 @@
 //! What a video file holds, as ffprobe reports it.
-use crate::{animated, check_cancel, process::Process, AnimationFormat, MediaKind, Tool};
+use crate::{animated, check_cancel, process::Process, AnimationFormat, MediaKind, Pattern, Tool};
 use anyhow::{ensure, Context, Result};
 use crtsim_core::config;
 use serde_json::Value;
@@ -66,18 +66,37 @@ pub enum Source {
     /// A video whose container is read here and whose frames the host decodes, as a
     /// browser does with WebCodecs.
     Demuxed(std::sync::Arc<crate::demux::Demuxed>),
+    /// Numbered pictures, each one frame, read here. It has no other tracks.
+    Sequence(std::sync::Arc<crate::ImageSequence>),
+    /// One still picture shown for a time, to make a clip of it: of TV static over it, a
+    /// transition or the original giving way to the CRT.
+    Still(Still),
     /// The video test card, whose frames are drawn here (`crtsim_core::test_clip`). It has no
     /// file and no other tracks.
     TestClip,
 }
 
+/// A picture shared by every frame of a clip made of it.
+#[derive(Clone)]
+pub struct Still(pub Arc<image::RgbaImage>);
+
+impl std::fmt::Debug for Still {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Still({}x{})", self.0.width(), self.0.height())
+    }
+}
+
 impl Video {
-    /// Whether its frames are made here, without FFmpeg: an animation's, a sprite sheet's or
-    /// the video test card's.
+    /// Whether its frames are made here, without FFmpeg: an animation's, a sprite sheet's, an
+    /// image sequence's, a still's or the video test card's.
     pub fn made_here(&self) -> bool {
         matches!(
             self.source,
-            Source::Animated { .. } | Source::Sheet(_) | Source::TestClip
+            Source::Animated { .. }
+                | Source::Sheet(_)
+                | Source::Sequence(_)
+                | Source::Still(_)
+                | Source::TestClip
         )
     }
 
@@ -118,7 +137,9 @@ impl Video {
                     .get(frame as usize)
                     .map_or(self.duration, |&sample| video.samples[sample].time)
             }
-            Source::Ffmpeg | Source::TestClip => frame as f64 / self.fps,
+            Source::Ffmpeg | Source::Sequence(_) | Source::Still(_) | Source::TestClip => {
+                frame as f64 / self.fps
+            }
         }
         .min(self.duration)
     }
@@ -275,12 +296,16 @@ fn positive_integer(value: &Value) -> Option<u64> {
 }
 
 pub fn probe(path: &Path, cancel: &Arc<AtomicBool>) -> Result<Video> {
+    if MediaKind::of(path) == MediaKind::Sequence {
+        let pattern = Pattern::parse(path).context("Not an image sequence")?;
+        return animated::image_sequence(&pattern, crate::DEFAULT_FPS);
+    }
     let path = path.canonicalize().context("Cannot open video")?;
     ensure!(path.is_file(), "Choose a local video file");
     match MediaKind::of(&path) {
         MediaKind::Animation(format) => return animated::probe(path, format, cancel),
         MediaKind::Sheet => return animated::probe_sheet(path),
-        MediaKind::Still | MediaKind::Video => {}
+        MediaKind::Still | MediaKind::Video | MediaKind::Sequence => {}
     }
     let mut cmd = Tool::Ffprobe.command();
     cmd.args(["-show_streams", "-show_format", "-of", "json"])
