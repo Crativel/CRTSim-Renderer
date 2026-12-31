@@ -108,7 +108,7 @@ fn included(lut: &crtsim_core::workflow::Lut) -> Option<String> {
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// `bytes` in URL-safe Base64, without padding.
-fn base64_url(bytes: &[u8]) -> String {
+pub(crate) fn base64_url(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
         let n = chunk
@@ -123,7 +123,7 @@ fn base64_url(bytes: &[u8]) -> String {
 }
 
 /// The bytes URL-safe Base64 `text` holds, with or without padding.
-fn from_base64_url(text: &str) -> Result<Vec<u8>> {
+pub(crate) fn from_base64_url(text: &str) -> Result<Vec<u8>> {
     let text = text.trim_end_matches('=');
     ensure!(text.len() % 4 != 1, "not Base64");
     let mut bytes = Vec::with_capacity(text.len() * 3 / 4);

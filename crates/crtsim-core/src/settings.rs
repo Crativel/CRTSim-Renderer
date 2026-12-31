@@ -426,6 +426,7 @@ pub static SETTINGS: &[Setting] = &[
         "Channel cycle, seconds (0 holds the static)",
         Numbers::slider(Static, access!(static_cycle), 0.0..=60.),
     ),
+    Setting::other("static_title", "Title-screen static"),
 ];
 
 /// Checks every numeric setting against what a preset may hold, naming the first that is not.

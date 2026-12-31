@@ -1,5 +1,5 @@
 //! Small widgets shared by the settings panel and the preview.
-use crate::{meter, sound};
+use crate::{light, meter, sound};
 use crtsim_core::{config::Config, settings};
 use eframe::{egui, egui::Rect, emath};
 use std::{collections::HashSet, ops::RangeInclusive};
@@ -507,7 +507,7 @@ impl egui::Widget for Switch<'_> {
         let glide = crate::interface::effects(ui.ctx()).glide();
         let along = ui.ctx().animate_bool_with_time(response.id, on, glide);
         let visuals = ui.style().interact(&response);
-        let accent = ui.visuals().selection.bg_fill;
+        let accent = crate::theme::look(ui.ctx()).accent;
         let border = ui.visuals().widgets.inactive.bg_stroke.color;
         let well = egui::Rect::from_min_size(
             egui::pos2(rect.left(), rect.center().y - track.y / 2.),
@@ -526,6 +526,14 @@ impl egui::Widget for Switch<'_> {
             },
             egui::StrokeKind::Inside,
         );
+        // Light fills the track behind the knob while it is on.
+        let theme = crate::theme::look(ui.ctx());
+        if along > 0. {
+            let strength = along * theme.light.strength;
+            let lit = well.shrink(2.);
+            light::halo(painter, lit, accent, 7., strength, ui.visuals().dark_mode);
+            painter.rect_filled(lit, round, accent.gamma_multiply(0.45 * along));
+        }
         let knob_size = well.height() - 4.;
         let knob = egui::Rect::from_center_size(
             egui::pos2(
@@ -540,7 +548,11 @@ impl egui::Widget for Switch<'_> {
         painter.circle(
             knob.center(),
             knob.width() / 2.,
-            meter::blend(ui.visuals().widgets.inactive.bg_fill, accent, along),
+            meter::blend(
+                ui.visuals().widgets.inactive.bg_fill,
+                meter::blend(accent, theme.light.core, 0.6 * theme.light.strength),
+                along,
+            ),
             egui::Stroke::new(1., border),
         );
         // A highlight on the knob, as on a moulded switch.
@@ -550,7 +562,7 @@ impl egui::Widget for Switch<'_> {
             egui::Color32::from_white_alpha(110),
         );
         let lamp_center = egui::pos2(well.right() + spacing + lamp / 2., rect.center().y);
-        lamp_light(painter, lamp_center, lamp / 2., along, accent, ui.visuals());
+        lamp_light(ui, lamp_center, lamp / 2., along, accent);
         let text_pos = egui::pos2(
             lamp_center.x + lamp / 2. + spacing,
             rect.center().y - galley.size().y / 2.,
@@ -560,25 +572,32 @@ impl egui::Widget for Switch<'_> {
     }
 }
 
-/// A round lamp, lit `how` much in `color`, glowing when lit.
+/// A round lamp, lit `how` much in `color`: paint when it is out, and light when it is on.
 pub(crate) fn lamp_light(
-    painter: &egui::Painter,
+    ui: &egui::Ui,
     center: egui::Pos2,
     radius: f32,
     how: f32,
     color: egui::Color32,
-    visuals: &egui::Visuals,
 ) {
+    let (painter, visuals) = (ui.painter(), ui.visuals());
+    let light = &crate::theme::look(ui.ctx()).light;
     let border = visuals.widgets.inactive.bg_stroke.color;
     let dark = meter::blend(visuals.extreme_bg_color, border, 0.35);
-    if how > 0. {
-        painter.circle_filled(center, radius + 2.5, color.gamma_multiply(0.3 * how));
-    }
+    let bulb = egui::Rect::from_center_size(center, egui::Vec2::splat(2. * radius));
+    let strength = how * light.strength.max(0.5);
+    light::halo(painter, bulb, color, 10., strength, visuals.dark_mode);
     painter.circle(
         center,
         radius,
         meter::blend(dark, color, how),
-        egui::Stroke::new(1., border),
+        egui::Stroke::new(1., meter::blend(border, color, how)),
+    );
+    // The filament.
+    painter.circle_filled(
+        center,
+        radius * 0.55,
+        egui::Color32::WHITE.gamma_multiply(0.85 * how),
     );
 }
 
@@ -645,7 +664,7 @@ pub(crate) fn channels<T: PartialEq + Clone>(
         return changed;
     }
     let visuals = ui.visuals();
-    let accent = visuals.selection.bg_fill;
+    let accent = crate::theme::look(ui.ctx()).accent;
     let painter = ui.painter();
     painter.rect(
         rect,
@@ -671,7 +690,8 @@ pub(crate) fn channels<T: PartialEq + Clone>(
         egui::pos2(rect.left() + x, target.top()),
         egui::vec2(width, target.height()),
     );
-    painter.rect_filled(lamp.expand(2.), 5., accent.gamma_multiply(0.2));
+    let strength = crate::theme::look(ui.ctx()).light.strength.max(0.4);
+    light::halo(painter, lamp, accent, 9., strength, visuals.dark_mode);
     painter.rect(
         lamp,
         3.,

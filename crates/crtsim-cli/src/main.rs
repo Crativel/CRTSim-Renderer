@@ -27,15 +27,21 @@ enum Command {
     /// Render an image, video or animation; the built-in test card, or the video test card for
     /// a moving output, if --input is omitted. The output's extension picks what is made:
     /// .mp4, .mkv or .webm a video; .gif or .webp an animation; .png a still, or an animated
-    /// PNG of a moving input. Video output and video input need FFmpeg, as does a lossy WebP;
+    /// PNG of a moving input; and a name with %05d in it, such as out/walk_%05d.png, numbered
+    /// PNGs. A picture given for a moving output is held for --hold seconds. Video output and video input need FFmpeg, as does a lossy WebP;
     /// without it, an animation of a GIF, WebP or sprite sheet is written here.
     Render {
         /// A picture, a video, an animated GIF or WebP, or a sprite sheet's JSON as Aseprite
-        /// and TexturePacker write it, beside its picture.
+        /// and TexturePacker write it, beside its picture. Numbered pictures are called by
+        /// their pattern, such as walk_%04d.png.
         #[arg(short, long)]
         input: Option<PathBuf>,
         #[arg(short, long)]
         output: PathBuf,
+        /// Super Win the Game's title screen's static over the picture, every fifteen seconds;
+        /// without --input, over seven pictures drawn for it.
+        #[arg(long)]
+        title_screen: bool,
         /// JSON overrides; omitted fields use the public-reference defaults.
         #[arg(long, conflicts_with = "preset")]
         config: Option<PathBuf>,
@@ -66,6 +72,27 @@ enum Command {
         colors: Colors,
         #[command(flatten)]
         moving: Moving,
+    },
+    /// Render each picture or video saved into a folder as it lands, until stopped with Ctrl+C.
+    /// Pictures become PNGs and what moves becomes MKV, which needs FFmpeg. A file saved again
+    /// is rendered again, over the last.
+    Watch {
+        /// The folder to watch. What is in it already is left alone until saved again.
+        folder: PathBuf,
+        /// Where the renders go; a folder named crt inside the one watched if omitted.
+        #[arg(short, long)]
+        output_dir: Option<PathBuf>,
+        /// JSON overrides; omitted fields use the public-reference defaults. Read again for
+        /// each file, so the look can be edited meanwhile.
+        #[arg(long, conflicts_with = "preset")]
+        config: Option<PathBuf>,
+        /// An included preset by name, such as "NTSC 240p"; `presets` lists them.
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: Backend,
+        #[command(flatten)]
+        colors: Colors,
     },
     /// Print the included presets and the resolution presets.
     Presets,
@@ -193,6 +220,63 @@ struct Moving {
     /// Lossless WebP animation.
     #[arg(long)]
     lossless: bool,
+    /// How the clip opens: door, Super Win the Game's black wiping off the screen; fade, its
+    /// title coming up from black.
+    #[arg(long, value_enum, default_value = "cut")]
+    intro: TransitionArg,
+    /// How the clip closes, as --intro.
+    #[arg(long, value_enum, default_value = "cut")]
+    outro: TransitionArg,
+    /// Show the original left of a divider: once sweeps across to the CRT, back-and-forth goes
+    /// on sweeping, half stays in the middle. A PNG still takes half.
+    #[arg(long, value_enum, default_value = "off")]
+    compare: CompareArg,
+    /// The rate of an image sequence given as --input, in frames per second.
+    #[arg(long, default_value_t = crtsim_media::DEFAULT_FPS)]
+    sequence_fps: f64,
+    /// How long a picture shows in a video or animation made of it, in seconds.
+    #[arg(long, default_value_t = 6.)]
+    hold: f64,
+}
+#[derive(Clone, Copy, ValueEnum)]
+enum TransitionArg {
+    Cut,
+    Door,
+    Fade,
+}
+
+impl From<TransitionArg> for crtsim_media::Transition {
+    fn from(arg: TransitionArg) -> Self {
+        match arg {
+            TransitionArg::Cut => Self::Cut,
+            TransitionArg::Door => Self::Door,
+            TransitionArg::Fade => Self::Fade,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum CompareArg {
+    Off,
+    Once,
+    BackAndForth,
+    Half,
+}
+
+impl Moving {
+    fn effects(&self) -> crtsim_media::ClipEffects {
+        use crtsim_media::Reveal;
+        crtsim_media::ClipEffects {
+            intro: self.intro.into(),
+            outro: self.outro.into(),
+            reveal: match self.compare {
+                CompareArg::Off => Reveal::Off,
+                CompareArg::Once => Reveal::Once,
+                CompareArg::BackAndForth => Reveal::BackAndForth,
+                CompareArg::Half => Reveal::Halves,
+            },
+        }
+    }
 }
 #[derive(Clone, Copy, ValueEnum)]
 enum QualityArg {
@@ -347,11 +431,19 @@ enum Making {
     Still,
     Video,
     Animation,
+    /// Numbered PNGs.
+    Sequence,
 }
 
 fn making(input: Option<&Path>, output: &Path) -> Result<Making> {
     let moving = input.is_some_and(|i| crtsim_media::MediaKind::of(i).is_moving());
-    if crtsim_media::Container::of(output).is_some() {
+    if crtsim_media::Pattern::parse(output).is_some() {
+        ensure!(
+            crtsim_media::AnimationFormat::of(output) == Some(crtsim_media::AnimationFormat::Apng),
+            "Numbered pictures are written as .png"
+        );
+        Ok(Making::Sequence)
+    } else if crtsim_media::Container::of(output).is_some() {
         Ok(Making::Video)
     } else if let Some(format) = crtsim_media::AnimationFormat::of(output) {
         Ok(match format {
@@ -369,13 +461,19 @@ fn render_moving(
     output: &Path,
     config: &Config,
     moving: &Moving,
-    animation: bool,
+    making: &Making,
+    colors: &Colors,
     backend: Backend,
 ) -> Result<()> {
     use crtsim_media::{AnimationOptions, Audio, Encoder, Options, Quality, Timing};
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let video = match input {
-        Some(path) => crtsim_media::probe(path, &cancel)?,
+        Some(path) if crtsim_media::MediaKind::of(path) == crtsim_media::MediaKind::Still => {
+            let picture = source(Some(path), colors.profiles())?;
+            crtsim_media::still_clip(path.into(), picture.into(), moving.hold)?
+        }
+        Some(path) => crtsim_media::probe(path, &cancel)?.at_rate(moving.sequence_fps)?,
+        None if config.static_title => crtsim_media::attract_clip(),
         None => crtsim_media::test_clip(),
     };
     let timing = match moving.timing {
@@ -398,7 +496,7 @@ fn render_moving(
             said = (p.stage, tenth);
         }
     };
-    if animation {
+    if matches!(making, Making::Animation) {
         let options = AnimationOptions {
             max_side: moving.max_side,
             fps: moving.fps,
@@ -406,6 +504,7 @@ fn render_moving(
             start: moving.start,
             max_seconds: (moving.seconds > 0.).then_some(moving.seconds),
             lossless: moving.lossless,
+            effects: moving.effects(),
             ..AnimationOptions::default()
         };
         // FFmpeg encodes animations where it is installed. Without it, one made here is
@@ -444,12 +543,19 @@ fn render_moving(
                 EncoderArg::Amf => Encoder::Amf,
                 EncoderArg::Videotoolbox => Encoder::VideoToolbox,
             },
+            effects: moving.effects(),
             ..Options::default()
         };
         options.validate()?;
-        crtsim_media::export(
-            &video, output, config, &options, &renderer, &cancel, progress,
-        )?;
+        if matches!(making, Making::Sequence) {
+            crtsim_media::export_sequence(
+                &video, output, config, &options, &renderer, &cancel, progress,
+            )?;
+        } else {
+            crtsim_media::export(
+                &video, output, config, &options, &renderer, &cancel, progress,
+            )?;
+        }
     }
     eprintln!(
         "Saved {} in {:.2}s",
@@ -457,6 +563,86 @@ fn render_moving(
         started.elapsed().as_secs_f64()
     );
     Ok(())
+}
+
+/// Renders what is saved into `folder` into `output`, with what `look` gives at the time, until
+/// the program is stopped.
+fn watch(
+    folder: &Path,
+    output: &Path,
+    look: impl Fn() -> Result<Config>,
+    backend: Backend,
+    colors: &Colors,
+) -> Result<()> {
+    look()?.validate()?;
+    let space = colors.space()?;
+    let mut watch = crtsim_media::Watch::new(folder)?;
+    ensure!(
+        !output.exists() || fs::canonicalize(output)? != fs::canonicalize(folder)?,
+        "Renders saved into the folder watched would be rendered again; choose another --output-dir"
+    );
+    fs::create_dir_all(output).with_context(|| format!("Cannot create {}", output.display()))?;
+    let renderer = renderer(backend)?;
+    eprintln!(
+        "Watching {}; renders go to {}. Ctrl+C stops.",
+        folder.display(),
+        output.display()
+    );
+    let mut failing = false;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let files = match watch.look() {
+            Ok(files) => files,
+            Err(e) => {
+                if !std::mem::replace(&mut failing, true) {
+                    eprintln!("{e:#}; waiting for it to come back");
+                }
+                continue;
+            }
+        };
+        failing = false;
+        for file in files {
+            let started = std::time::Instant::now();
+            // One file that cannot be rendered does not stop the next.
+            match render_watched(&file, output, &look, &renderer, colors.profiles(), &space) {
+                Ok(made) => eprintln!(
+                    "Saved {} in {:.2}s",
+                    made.display(),
+                    started.elapsed().as_secs_f64()
+                ),
+                Err(e) => eprintln!("{}: {e:#}", file.display()),
+            }
+        }
+    }
+}
+
+/// Renders `file` into the folder `output`, over what was made of it before.
+fn render_watched(
+    file: &Path,
+    output: &Path,
+    look: impl Fn() -> Result<Config>,
+    renderer: &Renderer,
+    profiles: input::Profiles,
+    space: &color::Space,
+) -> Result<PathBuf> {
+    let config = look()?;
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    if crtsim_media::MediaKind::of(file).batch_as_video() {
+        let made = output.join(format!("{stem}-crt.mkv"));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let video = crtsim_media::probe(file, &cancel)?;
+        let options = crtsim_media::Options::default();
+        crtsim_media::export(&video, &made, &config, &options, renderer, &cancel, |_| {})?;
+        return Ok(made);
+    }
+    let made = output.join(format!("{stem}-crt.png"));
+    let picture = source(Some(file), profiles)?;
+    let finished = pollster::block_on(renderer.still(&picture, &config, None, |_| {}))?;
+    // Written beside it first, so a viewer never finds half a picture.
+    let part = output.join(format!(".{stem}-crt.png.part"));
+    fs::write(&part, space.png(&finished)?)?;
+    fs::rename(&part, &made)?;
+    Ok(made)
 }
 
 fn ensure_new_png(output: &Path) -> Result<()> {
@@ -582,9 +768,26 @@ fn main() -> Result<()> {
                 }
             }
         }
+        Command::Watch {
+            folder,
+            output_dir,
+            config,
+            preset: preset_name,
+            backend,
+            colors,
+        } => {
+            let output = output_dir.unwrap_or_else(|| folder.join("crt"));
+            let look = || match (&config, &preset_name) {
+                (Some(path), _) => Config::from_json_slice(&fs::read(path)?),
+                (None, Some(name)) => preset(name),
+                (None, None) => Ok(Config::default()),
+            };
+            watch(&folder, &output, look, backend, &colors)?;
+        }
         Command::Render {
             input,
             output,
+            title_screen,
             config,
             preset: preset_name,
             signal,
@@ -630,15 +833,29 @@ fn main() -> Result<()> {
                     PhaseArg::Alternating => Phase::Alternating,
                 };
             }
+            if title_screen {
+                c.set_title_screen();
+            }
             c.validate()?;
-            if let Making::Video | Making::Animation = making {
+            if !matches!(making, Making::Still) {
                 ensure!(
                     space == color::Space::Srgb,
                     "--color-space is for PNG stills; videos and animations are sRGB"
                 );
-                let animation = matches!(making, Making::Animation);
-                return render_moving(input.as_deref(), &output, &c, &moving, animation, backend);
+                return render_moving(
+                    input.as_deref(),
+                    &output,
+                    &c,
+                    &moving,
+                    &making,
+                    &colors,
+                    backend,
+                );
             }
+            ensure!(
+                matches!(moving.compare, CompareArg::Off | CompareArg::Half),
+                "A still compares with --compare half; a sweep needs a video or animation"
+            );
             let src = source(input.as_deref(), colors.profiles())?;
             let sig = c.signal_size(src.dimensions())?;
             let out = c.output_size(src.dimensions())?;
@@ -660,11 +877,11 @@ fn main() -> Result<()> {
             let started = std::time::Instant::now();
             let mut sequence = Sequence::still();
             pollster::block_on(renderer.frame(&mut sequence, &src, &c, None, |_| {}))?;
-            save_still(
-                &output,
-                &pollster::block_on(renderer.read(&mut sequence))?,
-                &space,
-            )?;
+            let mut finished = pollster::block_on(renderer.read(&mut sequence))?;
+            if moving.compare == CompareArg::Half {
+                crtsim_media::before_and_after(&mut finished, &src, c.filter);
+            }
+            save_still(&output, &finished, &space)?;
             // Only a debug run reads back the images the frame was made from.
             if let Some(dir) = debug_dir {
                 fs::create_dir(&dir)?;

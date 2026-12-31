@@ -21,6 +21,7 @@ pub enum Task {
     ImportingPreset,
     /// An export, or a batch job.
     Exporting,
+    /// Playing a video, or the CRT running on over a live input or a still.
     Playing,
 }
 
@@ -29,8 +30,8 @@ impl Task {
         Some(match job {
             Job::Load(..) | Job::LoadBytes { .. } | Job::LoadVideo { .. } => Self::Loading,
             Job::ImportPreset { .. } => Self::ImportingPreset,
-            Job::Export { .. } => Self::Exporting,
-            Job::Playback { .. } => Self::Playing,
+            Job::Export { .. } | Job::Copy { .. } => Self::Exporting,
+            Job::Playback { .. } | Job::Live { .. } => Self::Playing,
             Job::Shutdown => return None,
         })
     }
@@ -197,6 +198,7 @@ mod tests {
             export: worker::Export::Image {
                 input: Arc::new(image::RgbaImage::new(1, 1)),
                 config: Default::default(),
+                compare: false,
             },
             path: PathBuf::from("out.png"),
             cancel: cancel.clone(),

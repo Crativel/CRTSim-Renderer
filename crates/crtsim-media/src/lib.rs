@@ -4,30 +4,48 @@ mod animation;
 mod apng_writer;
 mod decode;
 pub mod demux;
+mod effects;
 mod export;
 mod gif_writer;
 pub mod jobs;
+#[cfg(not(target_arch = "wasm32"))]
+mod live;
 mod made_here;
 pub mod mux;
 mod plan;
 mod probe;
 mod process;
+mod sequence;
 mod sheet;
 mod tools;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch;
 mod webp_writer;
+pub mod zip;
 
-pub use animated::{detect_bytes, probe_bytes, test_clip, AnimationFormat};
+pub use animated::{
+    attract_clip, detect_bytes, image_sequence, probe_bytes, sequence_from_files, still_clip,
+    test_clip, AnimationFormat,
+};
 pub use animation::{AnimationOptions, AnimationSummary, Dither};
 pub use crtsim_core::Timing;
 pub use decode::{playback, preview, preview_frame};
+pub use effects::{before_and_after, ClipEffects, Reveal, Transition};
 pub use export::{
-    export, export_animation, export_animation_here, export_animation_with, export_with, Progress,
-    Rate,
+    export, export_animation, export_animation_here, export_animation_with, export_sequence,
+    export_with, Progress, Rate,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use live::{live_inputs, InputKind, Live, LiveInput};
 use probe::is_text_subtitle;
-pub use probe::{frame_count, probe, probe_demuxed, Contents, Source, Track, TrackKind, Video};
+pub use probe::{
+    frame_count, probe, probe_demuxed, Contents, Source, Still, Track, TrackKind, Video,
+};
+pub use sequence::{natural, ImageSequence, Pattern, Zipped, DEFAULT_FPS};
 pub use sheet::Sheet;
 pub use tools::{Found, Tool, ToolCheck};
+#[cfg(not(target_arch = "wasm32"))]
+pub use watch::Watch;
 
 use anyhow::{ensure, Context, Result};
 use crtsim_core::config::Config;
@@ -57,6 +75,8 @@ pub enum MediaKind {
     /// A sprite sheet's JSON, as Aseprite and TexturePacker write it, whose frames are cut
     /// from the picture beside it.
     Sheet,
+    /// Numbered pictures, called by their pattern, such as `walk_%04d.png`.
+    Sequence,
 }
 
 impl MediaKind {
@@ -67,7 +87,9 @@ impl MediaKind {
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-        if video {
+        if Pattern::parse(path).is_some() && !path.exists() {
+            Self::Sequence
+        } else if video {
             Self::Video
         } else if let Some(format) = animated::detect(path) {
             Self::Animation(format)
@@ -88,7 +110,7 @@ impl MediaKind {
     pub fn batch_as_video(self) -> bool {
         matches!(
             self,
-            Self::Video | Self::Animation(AnimationFormat::Gif) | Self::Sheet
+            Self::Video | Self::Animation(AnimationFormat::Gif) | Self::Sheet | Self::Sequence
         )
     }
 }
@@ -220,6 +242,9 @@ pub struct Options {
     /// Optional fixed target bitrate for hardware H.264, in megabits per second.
     pub bitrate_mbps: Option<u32>,
     pub speed: Option<EncodingSpeed>,
+    /// How the clip opens and closes, and whether the original shows beside the CRT.
+    #[serde(skip_serializing_if = "ClipEffects::is_none")]
+    pub effects: ClipEffects,
 }
 /// Which of a video's subtitle tracks to keep, each by its place among the subtitle tracks
 /// counting from 0 (`Video::subtitles`), so a choice carries to another file with tracks in the
@@ -324,6 +349,7 @@ impl Default for Options {
             crf: None,
             bitrate_mbps: None,
             speed: None,
+            effects: ClipEffects::default(),
         }
     }
 }

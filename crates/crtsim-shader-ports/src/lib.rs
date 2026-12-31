@@ -547,6 +547,13 @@ pub fn parameters(host: Host) -> Vec<Parameter> {
             ALL,
             |c| flag(c.glow_per_frame),
         ),
+        choice(
+            "CRTSIM_STATIC_TITLE",
+            "TV static is",
+            &["a set between channels", "the title screen's"],
+            ALL,
+            |c| flag(c.static_title),
+        ),
         // A look made on a still says nothing about a picture that switches to 480 rows, so a
         // look that does not interlace leaves it to the picture's size.
         choice(

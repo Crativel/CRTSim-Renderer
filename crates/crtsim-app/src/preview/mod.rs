@@ -6,10 +6,12 @@
 //! source stay the app's; an auditioned look never reaches them.
 pub mod quality;
 mod schedule;
+mod sizing;
 
 pub use quality::{Choice, Quality};
 pub use schedule::Kind;
 use schedule::{Change, Due, Schedule};
+pub use sizing::Sizing;
 
 use crate::worker::{PreviewJob, PreviewLane, Previewed, Stopped};
 use crtsim_core::config::Config;
@@ -72,6 +74,8 @@ pub struct Preview {
     offered: Option<Audition>,
     /// The size previews render at: chosen, or Auto, which follows how long they take.
     pub quality: Quality,
+    /// The screen, in pixels, that the picture fills with the interface hidden.
+    pub fill: Option<(u32, u32)>,
     /// Why the last preview could not be rendered.
     pub error: Option<String>,
 }
@@ -92,6 +96,7 @@ impl Preview {
             audition: None,
             offered: None,
             quality: Quality::default(),
+            fill: None,
             error: None,
         }
     }
@@ -185,6 +190,21 @@ impl Preview {
                 None
             }
         }
+    }
+
+    /// How large pictures are rendered for the screen now.
+    pub fn sizing(&self) -> Sizing {
+        match self.fill {
+            Some((width, height)) => Sizing::Within(width, height),
+            None => Sizing::Most(self.quality.side()),
+        }
+    }
+
+    /// Shows a frame of a live picture, which is of the settings as they are.
+    pub fn show_live(&mut self, ctx: &egui::Context, frame: crate::worker::Preview) {
+        let picture = self.picture_of(ctx, frame);
+        self.show(picture);
+        self.schedule.show_current();
     }
 
     /// Shows a frame of the video playing, which is of the settings as they are.
@@ -334,7 +354,7 @@ impl Preview {
             return Ok(false);
         };
         let shown = self.audition.as_ref().map_or(config, |a| &a.config);
-        match shown.with_max_output_side(input.dimensions(), self.quality.side()) {
+        match self.sizing().of(shown, input.dimensions()) {
             Ok(config) => {
                 let sent = self.lane.send(PreviewJob::Preview {
                     revision,

@@ -320,6 +320,7 @@ impl Encoding for ExportPlan<'_> {
             rate: &self.rate,
             start: 0.,
             limit: None,
+            effects: &self.options.effects,
         }
     }
 

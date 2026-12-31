@@ -43,6 +43,7 @@ impl Screen {
     /// Draws what the screen is doing over the picture, shown at `picture`.
     pub fn paint(&mut self, ui: &egui::Ui, picture: Rect) {
         let ctx = ui.ctx();
+        crate::scene::framed(ctx, picture);
         if std::mem::take(&mut self.armed) {
             sound::cue(ctx, sound::Sound::PowerOn);
             if interface::effects(ctx).screen() {
@@ -152,7 +153,7 @@ fn noise(ctx: &egui::Context) -> egui::TextureHandle {
 }
 
 /// A well-mixed number from `x`.
-fn hash(mut x: u32) -> u32 {
+pub(crate) fn hash(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;

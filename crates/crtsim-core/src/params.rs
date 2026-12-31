@@ -122,7 +122,7 @@ impl Params {
                 flag(c.bloom_from_mipmaps),
                 flag(c.glow_floor),
                 flag(c.faceted_glass),
-                0.,
+                flag(c.static_title),
             ],
             finish: [
                 2_f32.powf(-c.brightness),

@@ -6,8 +6,8 @@ Export contains PNG, video and batch queue commands.
 
 The workbench uses beveled control groups, a shaded menu bar, a native monitor icon and a colored status lamp.
 The preview has a dark surround and centers the image; less-used controls collapse to leave more space for editing.
-Sky Diary is the default for new installs and matches the approved blue-gray/pink concept. Existing saved theme choices
-are respected: choose **View → Sky Diary** for that palette. All five themes use the new layout and native controls.
+Wired is the default for new installs; a theme already chosen is kept. **View → Interface theme** lists all seven, each
+beside a chip of its colours. All use the same layout and controls.
 
 ## Interface effects and sounds
 
@@ -17,9 +17,9 @@ switch with sliding switches whose lamp lights while on, and a section's lamp li
 in it differs from the preset. **Original / CRT / Compare** is a channel selector.
 
 **Effects**, first in the settings panel, chooses how much the interface moves. **Full**, the
-default, eases the meters and switches, and the preview's screen switches on like a set's when new
+default, moves the scenery behind the picture, eases the meters and switches, and the preview's screen switches on like a set's when new
 media first shows and flickers with static when the channel or the preset changes; **Reduced** keeps
-the meters and switches moving but the screen still; **Off** moves nothing that need not. The screen's
+the meters and switches moving but the scenery and the screen still; **Off** moves nothing that need not. The screen's
 effects are drawn over the preview only, never into exports.
 
 The interface makes short sounds of its own: no audio files are shipped. They are on until you turn
@@ -82,6 +82,45 @@ Playback normalizes variable-rate footage to the selected constant rate, as expo
 counter is an estimate from media time; manual frame navigation still selects exact decoded ordinals.
 Frame export renders the displayed source as a settled still, independently of playback history.
 
+## Live input
+
+**File → Live input** lists the cameras, screens and windows this computer offers and shows one through the CRT as it
+happens; an edit reaches the next frame. **Stop on this picture**, or Space, keeps the picture on screen, to edit and
+export as any still; **Go live again** goes on. The desktop captures through FFmpeg: Video4Linux and X11 on Linux,
+where a Wayland session offers its cameras alone, DirectShow and GDI on Windows, and AVFoundation on macOS, which asks
+for permission. A browser asks for a camera or a screen itself.
+
+## Just the TV
+
+**Just the TV**, or F11, hides the interface and fills the screen with the picture, rendered at the screen's own size.
+A still has the CRT running on over it, a clip plays round and round and a live input goes on. **View → Slideshow…**
+moves through a folder's pictures and clips. Space holds the picture, and Esc or F11 comes back.
+
+## Title screen
+
+**File → Title screen** opens Super Win the Game's title screen: its static, lined noise over a warping picture, comes
+and goes every 15 seconds over seven pictures drawn for this app. **Title-screen static**, among the static's settings,
+gives any picture the same kind, and **As the title screen** its timing. On the command line it is `--title-screen`.
+
+## Pictures in and out
+
+**Ctrl+V** opens the picture in the clipboard, such as a screenshot, and **Ctrl+C** copies the CRT's at export
+resolution (**Command** on macOS). **Export → Copy before and after** and **Before and after as PNG…** put the original
+on the left half and the CRT on the right.
+
+## Image sequences
+
+**File → Open image sequence…** opens numbered pictures, such as `walk_0001.png` on, as one video, whose rate is beside
+the frame number. **PNG sequence**, among the export window's formats, writes one: a numbered PNG for every frame. The
+command line takes a pattern, such as `walk_%04d.png`, for either.
+
+## Transitions and before-and-after clips
+
+The export window opens and closes a clip with a **Cut**, the game's **Door**, black wiping across the screen in a
+quarter of a second for the CRT to draw, or its title's **Fade**, the finished picture coming up from black over a
+second and a half. **Before and after** shows the original left of a divider, which can sweep across once, go back and
+forth, or stay in the middle. A still exports as a clip too, for as long as is asked.
+
 ## Subtitles
 
 A video with subtitle tracks shows a **Subtitles** drop-down under the preview controls. Choosing a track draws it into every
@@ -97,7 +136,7 @@ app has no subtitle tracks to choose from.
 
 **Project → Save project as…** stores a `.crtsim` file containing source location, selected frame, rendering settings,
 embedded LUT, video export options and the queue. Media is referenced, not copied. Opening projects uses absolute source
-paths or resolves relative paths beside the project. Keep the source available; if it is missing, recovered settings remain
+paths or resolves relative paths beside the project. A project saved by the web app holds its media instead. Keep the source available; if it is missing, recovered settings remain
 available and **Open File** relinks a replacement. The last ten project paths appear in the Project menu.
 
 The app saves a separate recovery snapshot every two seconds and on exit. Next launch offers Restore session or Start fresh.
@@ -109,17 +148,24 @@ large embedded LUTs repeated across many jobs can reach this limit. Storage erro
 
 Open **Batch queue → Add files…**, select images/videos, then choose a destination folder.
 Or drop several images or videos on the window: the desktop asks for the destination folder, starting
-where the first file is, and adds them with the settings on screen. One dropped file opens, as before;
-the web app opens the first of several, since it has no batch export yet.
+where the first file is, and adds them with the settings on screen. One dropped file opens.
+In the web app each file downloads as it finishes; the browser may ask once whether the page may download several, and
+the queue lasts as long as the page is open.
 Each job captures the current render settings and video options. Images use PNG; videos and animated GIFs use MKV for broader
 stream preservation. Animated WebPs still become a PNG of their first frame, as they did before animations could be opened.
 Generated names include `-crt` and a numeric suffix when needed. Existing destinations are refused when a job starts.
 Use Start / resume, Pause after current, Cancel current, Retry, Move up or Remove. Failed jobs retain their errors while subsequent
 jobs can continue. No temporary PNG frame sequences are written. Cancelling or closing the app reaps FFmpeg subprocesses.
 
+## Watched folders
+
+**Batch queue → Watch a folder…** renders each picture or video saved into a folder as it lands, with the look on screen
+then, into a folder named `crt` inside it. Saving a file again renders it again over the one made before. What is in
+the folder already is left alone. `crtsim watch FOLDER` does the same without the app.
+
 ## Video quality and preservation
 
-**Export → Video…** opens a dedicated settings window before the destination chooser. MP4/H.264 is the recommended default;
+**Export → Video or animation…** opens a dedicated settings window before the destination chooser. MP4/H.264 is the recommended default;
 MKV/H.264 favors stream preservation, and WebM/VP9 targets web playback. Each format and encoding method has a short explanation.
 **Advanced** exposes optional software CRF (0–51), compression speed, or hardware target bitrate (1–200 Mbps).
 Leave overrides off to use the quality profile. Selecting another profile resets custom CRF/bitrate. Format switches reset CRF

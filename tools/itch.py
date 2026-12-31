@@ -38,6 +38,8 @@ CHANNELS = [
     ('retroarch', f'{name}-retroarch.zip', None),
     ('reshade', f'{name}-reshade.zip', None),
     ('obs-linux', f'{name}-obs-linux-x86_64.zip', None),
+    ('obs-windows', f'{name}-obs-windows-x86_64.zip', None),
+    ('obs-mac', f'{name}-obs-macos-universal.zip', None),
     ('godot', f'{name}-godot.zip', None),
 ]
 

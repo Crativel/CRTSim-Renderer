@@ -458,14 +458,36 @@ impl App {
                  finished picture.",
             );
         });
-        section(ui, &shown, "TV static", &[], &[Static], |ui| {
-            numbers(ui, &mut self.config, defaults, Static, &shown);
-            notes(
-                ui,
-                "Snow, a rolling band and a wavering picture, for switching channels. With a \
+        section(
+            ui,
+            &shown,
+            "TV static",
+            &["static_title"],
+            &[Static],
+            |ui| {
+                numbers(ui, &mut self.config, defaults, Static, &shown);
+                if shown.key("static_title") {
+                    ui.switch(&mut self.config.static_title, "Title-screen static")
+                        .on_hover_text(
+                            "Lined noise over a picture that warps as it comes and goes, with the \
+                         glow held at a grey, as Super Win the Game's title screen has it. \
+                         Give it a 15-second cycle for the title screen's course.",
+                        );
+                    if ui
+                        .button("As the title screen")
+                        .on_hover_text("Full static, coming and going every 15 seconds")
+                        .clicked()
+                    {
+                        self.config.set_title_screen();
+                    }
+                }
+                notes(
+                    ui,
+                    "Snow, a rolling band and a wavering picture, for switching channels. With a \
                  cycle, the static comes and goes over that many seconds of video.",
-            );
-        });
+                );
+            },
+        );
         if self.config != before {
             self.changed();
         }

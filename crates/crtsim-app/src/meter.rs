@@ -2,11 +2,14 @@
 //! at its default, in the style of the theme. egui's own slider still does the work beneath it,
 //! from the pointer and the keyboard to the number box and screen readers; the meter is drawn
 //! over its rail and handle.
-use crate::sound::{self, Sound};
+use crate::{
+    light,
+    sound::{self, Sound},
+};
 use eframe::egui::{self, Color32, Rect, Stroke};
 
 /// How a theme draws its meters.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Skin {
     /// Glowing cells, as a VU meter's LEDs, warming to amber at the top.
     Led,
@@ -17,22 +20,11 @@ pub enum Skin {
     /// Striped cells in grey chrome.
     Striped,
     /// A rounded pill with a star where the value is.
-    #[default]
     Pill,
-}
-
-fn skin_id() -> egui::Id {
-    egui::Id::new("crtsim meter skin")
-}
-
-/// Draws meters in `skin` from the next frame.
-pub fn set_skin(ctx: &egui::Context, skin: Skin) {
-    ctx.data_mut(|data| data.insert_temp(skin_id(), skin));
-}
-
-fn skin(ctx: &egui::Context) -> Skin {
-    ctx.data(|data| data.get_temp(skin_id()))
-        .unwrap_or_default()
+    /// A wire strung along the well, white-hot as far as the value.
+    Filament,
+    /// Windows cut in a cel, with light shone through as far as the value and a flare at it.
+    Backlit,
 }
 
 /// How far into the rail, at each end, the cells begin. egui's handle, which the meter hides,
@@ -100,9 +92,10 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
     let shown = ui
         .ctx()
         .animate_value_with_time(id, reading.fraction.clamp(0., 1.), glide);
-    let skin = skin(ui.ctx());
+    let look = crate::theme::look(ui.ctx());
+    let skin = look.meter;
     let visuals = ui.visuals();
-    let accent = visuals.selection.bg_fill;
+    let accent = crate::theme::look(ui.ctx()).accent;
     let painter = ui.painter();
     // A little wider than the rail, to cover egui's handle at either end.
     let well = rail
@@ -112,7 +105,8 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
         Skin::Pill => well.height() / 2.,
         Skin::Glossy => 4.,
         Skin::Led => 2.,
-        Skin::Flat | Skin::Striped => 0.,
+        Skin::Flat | Skin::Striped | Skin::Filament => 0.,
+        Skin::Backlit => 3.,
     };
     let border = if response.has_focus() || response.dragged() || response.hovered() {
         Stroke::new(1.5, accent)
@@ -140,8 +134,8 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
     let count = cells(rail.width());
     let lit = lit(shown, count);
     let gap = match skin {
-        Skin::Flat | Skin::Pill => 0.,
-        Skin::Led | Skin::Glossy | Skin::Striped => 1.5,
+        Skin::Flat | Skin::Pill | Skin::Filament => 0.,
+        Skin::Led | Skin::Glossy | Skin::Striped | Skin::Backlit => 1.5,
     };
     let width = span.width() / count as f32;
     let off = blend(
@@ -150,7 +144,34 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
         0.3,
     );
     let lively = response.hovered() || response.dragged();
+    let value = span.left() + lit as f32 * width;
+    let glow = &look.light;
+    if skin == Skin::Filament {
+        let y = span.center().y;
+        for index in 1..count {
+            let x = span.left() + index as f32 * width;
+            let long = if index % 5 == 0 { 4. } else { 2. };
+            painter.vline(x, y - long..=y + long, Stroke::new(1., off));
+        }
+        painter.hline(span.x_range(), y, Stroke::new(1., off));
+        if lit > 0 {
+            let wire = Rect::from_x_y_ranges(span.left()..=value, y - 1.2..=y + 1.2);
+            let how = if lively { 1. } else { 0.8 };
+            light::halo(painter, wire, glow.halo, 11., how, true);
+            painter.rect_filled(wire, 1., blend(accent, glow.core, 0.75));
+        }
+        let end = egui::pos2(value, y);
+        light::pool(painter, end, 17., glow.halo, if lively { 1. } else { 0.7 });
+        painter.circle_filled(end, if lively { 4.4 } else { 3.6 }, glow.core);
+    }
+    if skin == Skin::Backlit && lit > 0 {
+        let run = Rect::from_x_y_ranges(span.left()..=value, span.y_range());
+        light::halo(painter, run, glow.halo, 11., 0.9, true);
+    }
     for index in 0..count {
+        if skin == Skin::Filament {
+            break;
+        }
         let x = span.left() + index as f32 * width;
         let cell = Rect::from_x_y_ranges(x..=x + width - gap, span.y_range());
         let corner = match skin {
@@ -173,6 +194,12 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
         }
         let mut color = match skin {
             Skin::Led if index + 4 >= count => HOT,
+            // Pink at the foot, gold at the top, and burnt nearly white throughout.
+            Skin::Backlit => blend(
+                blend(accent, glow.second, index as f32 / count as f32),
+                glow.core,
+                0.35,
+            ),
             Skin::Glossy => Color32::from_rgb(63, 168, 54),
             Skin::Striped if index % 2 == 1 => blend(accent, Color32::WHITE, 0.25),
             _ => accent,
@@ -186,6 +213,9 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
             painter.rect_filled(cell.expand(1.5), corner, color.gamma_multiply(0.25));
         }
         painter.rect_filled(cell, corner, color);
+        if skin == Skin::Backlit {
+            painter.rect_filled(cell.shrink2(egui::vec2(0.8, 3.)), corner, glow.core);
+        }
         if matches!(skin, Skin::Glossy | Skin::Pill) {
             // A highlight across the top half, as on glass.
             let shine = Rect::from_min_max(cell.min, egui::pos2(cell.max.x, cell.center().y));
@@ -217,11 +247,16 @@ pub fn paint(ui: &egui::Ui, rail: Rect, id: egui::Id, reading: Reading, response
             Stroke::NONE,
         ));
     }
+    if skin == Skin::Backlit {
+        let reach = if lively { 24. } else { 15. };
+        let at = egui::pos2(value, span.center().y);
+        light::flare(painter, at, reach, glow.core, 0.9);
+        painter.circle_filled(at, 3., glow.core);
+    }
     if skin == Skin::Pill && lit > 0 {
-        let x = span.left() + lit as f32 * width;
         star(
             painter,
-            egui::pos2(x, span.center().y),
+            egui::pos2(value, span.center().y),
             well.height() * 0.42,
             accent,
         );

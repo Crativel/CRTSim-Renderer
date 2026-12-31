@@ -6,6 +6,49 @@ use std::path::Path;
 
 const PRESET_KEYWORD: &[u8] = b"CRTSim-Renderer-Preset";
 
+/// The pictures and videos in `folder`, in the order a person would number them.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn media_in(folder: &Path) -> Vec<std::path::PathBuf> {
+    let known = media_extensions();
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let extension = path.extension().and_then(|e| e.to_str());
+            extension.is_some_and(|e| known.iter().any(|k| k.eq_ignore_ascii_case(e)))
+                && path.is_file()
+        })
+        .collect();
+    files.sort_by_cached_key(|path| in_order(&path.to_string_lossy()));
+    files
+}
+
+/// A name as it sorts: its letters whatever their case, and its numbers by their value, so 2
+/// comes before 10.
+#[cfg(not(target_arch = "wasm32"))]
+fn in_order(name: &str) -> Vec<(u128, String)> {
+    let mut parts: Vec<(u128, String)> = vec![];
+    let mut number = String::new();
+    let mut letters = String::new();
+    for letter in name.chars().chain(['\0']) {
+        if letter.is_ascii_digit() && number.len() < 38 {
+            if !letters.is_empty() {
+                parts.push((0, std::mem::take(&mut letters)));
+            }
+            number.push(letter);
+            continue;
+        }
+        if !number.is_empty() {
+            parts.push((number.parse().unwrap_or(0) + 1, String::new()));
+            number.clear();
+        }
+        letters.extend(letter.to_lowercase());
+    }
+    parts.push((0, letters));
+    parts
+}
+
 /// Everything Open File accepts as a source: images, then videos.
 pub fn media_extensions() -> Vec<&'static str> {
     [
@@ -233,58 +276,11 @@ pub fn save_port(path: &Path, host: Host, c: &Config) -> Result<()> {
             }
         })
         .collect();
-    let bytes = zip(
-        &format!("{name}{suffix}"),
-        &crtsim_shader_ports::export(host, &[(&name, c)])?,
-    );
-    deliver(path, &bytes, "application/zip")
-}
-
-/// `files` in a zip archive under `folder`, stored uncompressed: the PNGs are compressed
-/// already and the shaders are small, so storing keeps this short and free of dependencies.
-fn zip(folder: &str, files: &[crtsim_shader_ports::File]) -> Vec<u8> {
-    let mut archive = Vec::new();
-    let mut directory = Vec::new();
-    for file in files {
-        let name = format!("{folder}/{}", file.path);
-        let (crc, size) = (crc32(&file.bytes), file.bytes.len() as u32);
-        let offset = archive.len() as u32;
-        // Version 2.0, no flags, stored, a zero time and date; the checksum, sizes and name.
-        let fields = |out: &mut Vec<u8>| {
-            for field in [20_u16, 0, 0, 0, 0] {
-                out.extend_from_slice(&field.to_le_bytes());
-            }
-            for field in [crc, size, size] {
-                out.extend_from_slice(&field.to_le_bytes());
-            }
-            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-            out.extend_from_slice(&0_u16.to_le_bytes());
-        };
-        archive.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
-        fields(&mut archive);
-        archive.extend_from_slice(name.as_bytes());
-        archive.extend_from_slice(&file.bytes);
-        directory.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
-        directory.extend_from_slice(&20_u16.to_le_bytes());
-        fields(&mut directory);
-        // No comment, the first disk, no attributes, then where the file's header starts.
-        for field in [0_u16, 0, 0] {
-            directory.extend_from_slice(&field.to_le_bytes());
-        }
-        directory.extend_from_slice(&0_u32.to_le_bytes());
-        directory.extend_from_slice(&offset.to_le_bytes());
-        directory.extend_from_slice(name.as_bytes());
+    let mut zip = crtsim_media::zip::Zip::default();
+    for file in crtsim_shader_ports::export(host, &[(&name, c)])? {
+        zip.add(&format!("{name}{suffix}/{}", file.path), &file.bytes)?;
     }
-    let (start, count) = (archive.len() as u32, files.len() as u16);
-    archive.extend_from_slice(&directory);
-    archive.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
-    for field in [0_u16, 0, count, count] {
-        archive.extend_from_slice(&field.to_le_bytes());
-    }
-    archive.extend_from_slice(&(directory.len() as u32).to_le_bytes());
-    archive.extend_from_slice(&start.to_le_bytes());
-    archive.extend_from_slice(&0_u16.to_le_bytes());
-    archive
+    deliver(path, &zip.finish(), "application/zip")
 }
 
 pub fn save_preset(path: &Path, c: &Config) -> Result<()> {
@@ -301,6 +297,27 @@ pub fn preset_json(c: &Config) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_folder_is_shown_in_the_order_a_person_would_number_it() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "shot 10.png",
+            "Shot 2.PNG",
+            "shot 1.gif",
+            "notes.txt",
+            "a.jpg",
+        ] {
+            std::fs::write(folder.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(folder.path().join("folder.png")).unwrap();
+        let names: Vec<_> = media_in(folder.path())
+            .iter()
+            .map(|path| crate::file_name(path))
+            .collect();
+        assert_eq!(names, ["a.jpg", "shot 1.gif", "Shot 2.PNG", "shot 10.png"]);
+    }
 
     #[test]
     fn a_retroarch_export_is_a_zip_of_one_folder_named_for_its_look() {

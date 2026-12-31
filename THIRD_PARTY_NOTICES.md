@@ -12,7 +12,8 @@ The CRT shader, `crates/crtsim-core/shaders/crtsim.wgsl`, is a translation/adapt
 
 Cargo.lock records the exact versions used by this prototype. Their own license terms remain applicable.
 Direct dependencies include wgpu/Naga, image, glam, bytemuck, serde/serde_json, anyhow, clap, pollster,
-eframe/egui, rfd, tempfile, directories, cpal (Apache-2.0) for the interface sounds and, for the update check, ureq with rustls (whose ring is Apache-2.0 AND ISC). The desktop uses eframe's bundled fonts, which retain their upstream notices.
+eframe/egui, rfd, tempfile, directories, cpal (Apache-2.0) for the interface sounds, arboard for the clipboard's pictures,
+x11rb and windows-sys (each MIT or Apache-2.0) for listing the windows a live input can show and, for the update check, ureq with rustls (whose ring is Apache-2.0 AND ISC). The desktop uses eframe's bundled fonts, which retain their upstream notices.
 Before distributing binaries, collect the complete license texts for all transitive dependencies using a license-reporting tool such as cargo-about.
 This document is a development inventory, not a completed binary-distribution license bundle.
 `crates/crtsim-ports` runs the RetroArch port in tests through librashader (MPL-2.0 or GPL-3.0),
@@ -28,6 +29,12 @@ test driver beside it runs the plugin through libobs in CI.
 CI compiles the ReShade effect with ReShade's own FX compiler (Patrick Mours, BSD-3-Clause),
 taken from vkBasalt's Ubuntu source package (`tools/reshadefx`). It is built for the check
 and never packaged.
+
+## Interface fonts
+
+The interface's themes set their names and headings in parts of seven fonts, embedded in the app: DotGothic16, Reggae One,
+Yusei Magic, B612, Libre Franklin, Jersey 15 and Kiwi Maru, each under the SIL Open Font License 1.1. Their copyright
+notices and the license are in `crates/crtsim-app/fonts/LICENSES.txt`, which release packages include as `FONT_LICENSES.txt`.
 
 ## Bitmap font
 

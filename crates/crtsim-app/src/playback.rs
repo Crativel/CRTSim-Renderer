@@ -214,6 +214,12 @@ impl App {
         }
     }
 
+    /// Whether a video plays again from the start: as asked, and always with only the TV on
+    /// screen, which has nothing else to show.
+    fn loops(&self) -> bool {
+        self.loop_playback || self.tv_on()
+    }
+
     /// Draws subtitle track `track` of the video open into its frames, or none, and shows
     /// what that does: the frame on screen is loaded again, or the video playing goes on from
     /// where it is.
@@ -230,11 +236,12 @@ impl App {
         }
     }
 
-    /// Stops the video playing, if one is, which frees the work lane.
+    /// Stops the video playing or the live picture, if there is one, which frees the work lane.
     pub fn stop_playback(&mut self) {
         if self.playback.take().is_some() {
             self.status = "Playback paused".into();
         }
+        self.stop_watching();
         self.lane.stopped_playing();
     }
 
@@ -263,10 +270,11 @@ impl App {
         }
         let (video, time) = (timeline.video.clone(), from.unwrap_or(timeline.time));
         self.stop_playback();
-        let config = match self.config.with_max_output_side(
-            self.source.input().dimensions(),
-            self.preview.quality.side(),
-        ) {
+        let config = match self
+            .preview
+            .sizing()
+            .of(&self.config, self.source.input().dimensions())
+        {
             Ok(c) => c,
             Err(e) => {
                 self.notices
@@ -275,7 +283,7 @@ impl App {
             }
         };
         let output = config.output_size(video.size).unwrap_or(video.size);
-        let (playback, feed) = Playback::new(&video, time, output, config, self.loop_playback);
+        let (playback, feed) = Playback::new(&video, time, output, config, self.loops());
         self.playback = Some(playback);
         self.preview.drop_pending();
         let job = Job::Playback {
@@ -290,13 +298,14 @@ impl App {
     /// it cannot take play from the frame on screen again; ones that cannot be played at all
     /// pause it, leaving the preview to say why.
     pub(crate) fn retune_playback(&mut self) {
+        self.retune_watching();
         let Some(playback) = &self.playback else {
             return;
         };
-        let config = self.config.with_max_output_side(
-            self.source.input().dimensions(),
-            self.preview.quality.side(),
-        );
+        let config = self
+            .preview
+            .sizing()
+            .of(&self.config, self.source.input().dimensions());
         if config.is_ok_and(|config| playback.retune(config)) {
             return;
         }
@@ -328,7 +337,7 @@ impl App {
                 // A loop the worker had already finished before it was asked for, or that it
                 // missed by a frame, goes on from here. A worker that failed would only fail
                 // again.
-                let again = self.loop_playback && !failed;
+                let again = self.loops() && !failed;
                 self.stop_playback();
                 if again {
                     self.play_from(Some(0.));

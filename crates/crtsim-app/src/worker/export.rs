@@ -3,7 +3,7 @@
 
 use super::{still, Colors, Graphics, STILL_FAILED};
 use crate::files;
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context as _, Result};
 use crtsim_core::config::Config;
 use crtsim_media::{Options, Progress, Video};
 use image::RgbaImage;
@@ -17,10 +17,12 @@ use std::{
 
 /// What an export renders, each with the settings captured when it was asked for.
 pub enum Export {
-    /// A still, saved as a PNG that carries its settings.
+    /// A still, saved as a PNG that carries its settings; with `compare`, the original on its
+    /// left half.
     Image {
         input: Arc<RgbaImage>,
         config: Config,
+        compare: bool,
     },
     /// A whole video, with its audio and other tracks.
     Video {
@@ -34,6 +36,13 @@ pub enum Export {
         options: crtsim_media::AnimationOptions,
         config: Config,
     },
+    /// A PNG for every frame: numbered after the path on the desktop, and in a browser in one
+    /// zip.
+    Sequence {
+        video: Video,
+        options: Options,
+        config: Config,
+    },
     /// A contact sheet: the still rendered through each look, laid out in a grid.
     Sheet {
         input: Arc<RgbaImage>,
@@ -45,6 +54,8 @@ pub enum Export {
     /// when it named the output.
     Batch {
         source: PathBuf,
+        /// What is in it, where it has no path to read.
+        contents: Option<crtsim_media::Contents>,
         options: Options,
         config: Config,
     },
@@ -55,9 +66,22 @@ impl Export {
     pub(super) fn driver_failed(&self) -> &'static str {
         match self {
             Self::Image { .. } | Self::Sheet { .. } => STILL_FAILED,
-            Self::Video { .. } => "Video graphics driver failed. Try a smaller resolution.",
+            Self::Video { .. } | Self::Sequence { .. } => {
+                "Video graphics driver failed. Try a smaller resolution."
+            }
             Self::Animation { .. } => "Animation graphics driver failed. Try a smaller size.",
             Self::Batch { .. } => "Batch graphics driver failed. Try a smaller resolution.",
+        }
+    }
+
+    /// The file to show once it is done: `path`, or a sequence's first frame.
+    pub(super) fn wrote(&self, path: PathBuf) -> PathBuf {
+        match self {
+            Self::Sequence { .. } if !cfg!(target_arch = "wasm32") => {
+                let pattern = crtsim_media::Pattern::for_output(&path);
+                pattern.folder().join(pattern.name(1))
+            }
+            _ => path,
         }
     }
 
@@ -71,8 +95,15 @@ impl Export {
     ) -> Result<()> {
         let space = &colors.space;
         match self {
-            Self::Image { input, config } => {
-                export_image(graphics, input, config, path, cancel, progress, space).await
+            Self::Image {
+                input,
+                config,
+                compare,
+            } => {
+                export_image(
+                    graphics, input, config, *compare, path, cancel, progress, space,
+                )
+                .await
             }
             Self::Sheet {
                 input,
@@ -114,39 +145,95 @@ impl Export {
                 options,
                 config,
             } => export_animation(graphics, video, config, options, path, cancel, progress).await,
+            Self::Sequence {
+                video,
+                options,
+                config,
+            } => export_sequence(graphics, video, config, options, path, cancel, progress).await,
             Self::Batch {
                 source,
+                contents,
                 options,
                 config,
             } => {
-                if crtsim_media::Container::of(path).is_some() {
-                    let video = crtsim_media::probe(source, cancel)?;
-                    export_video(graphics, &video, config, options, path, cancel, progress).await
+                let still = path.extension().is_some_and(|e| e == "png");
+                if !still {
+                    let video = match contents {
+                        Some(contents) => super::moving(source, contents)?
+                            .with_context(|| format!("{} is a still", source.display()))?,
+                        None => crtsim_media::probe(source, cancel)?,
+                    };
+                    if crtsim_media::Container::of(path).is_some() {
+                        return export_video(
+                            graphics, &video, config, options, path, cancel, progress,
+                        )
+                        .await;
+                    }
+                    // A browser that encodes no video still writes an animation.
+                    let options = crtsim_media::AnimationOptions {
+                        effects: options.effects,
+                        ..Default::default()
+                    };
+                    export_animation(graphics, &video, config, &options, path, cancel, progress)
+                        .await
                 } else {
-                    let input = crtsim_core::input::read(source, colors.profiles)?.image;
-                    export_image(graphics, &input, config, path, cancel, progress, space).await
+                    let input = match contents {
+                        Some(contents) => {
+                            crtsim_core::input::read_bytes(contents.as_ref(), colors.profiles)?
+                        }
+                        None if cfg!(target_arch = "wasm32") => anyhow::bail!(
+                            "The browser no longer has this file. Add it to the queue again."
+                        ),
+                        None => crtsim_core::input::read(source, colors.profiles)?,
+                    }
+                    .image;
+                    export_image(
+                        graphics, &input, config, false, path, cancel, progress, space,
+                    )
+                    .await
                 }
             }
         }
     }
 }
 
-/// A still at full resolution, saved as a PNG that carries its settings.
-async fn export_image(
+/// A still at full resolution; with `compare`, the original on its left half.
+pub(super) async fn finished(
     graphics: &mut Graphics,
     input: &RgbaImage,
     config: &Config,
-    path: &Path,
+    compare: bool,
     cancel: &AtomicBool,
     progress: &dyn Fn(Progress),
-    space: &crtsim_core::color::Space,
-) -> Result<()> {
-    let image = still(graphics, input, config, Some(cancel), |mut stage| {
+) -> Result<RgbaImage> {
+    let mut image = still(graphics, input, config, Some(cancel), |mut stage| {
         stage.fraction *= 0.9;
         progress(stage);
     })
     .await?;
     ensure!(!cancel.load(Ordering::Relaxed), "Render cancelled");
+    if compare {
+        crtsim_media::before_and_after(&mut image, input, config.filter);
+    }
+    Ok(image)
+}
+
+/// A still at full resolution, saved as a PNG that carries its settings.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what one export is, called from two places"
+)]
+async fn export_image(
+    graphics: &mut Graphics,
+    input: &RgbaImage,
+    config: &Config,
+    compare: bool,
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &dyn Fn(Progress),
+    space: &crtsim_core::color::Space,
+) -> Result<()> {
+    let image = finished(graphics, input, config, compare, cancel, progress).await?;
     progress(Progress {
         fraction: 0.95,
         stage: "Encoding and saving PNG".into(),
@@ -198,6 +285,49 @@ pub(super) async fn export_animation_here(
     )
     .await?;
     files::deliver(path, &bytes, format.mime())
+}
+
+/// A video's frames as numbered PNGs beside `path`, which replace no file.
+#[cfg(not(target_arch = "wasm32"))]
+async fn export_sequence(
+    graphics: &mut Graphics,
+    video: &Video,
+    config: &Config,
+    options: &Options,
+    path: &Path,
+    cancel: &Arc<AtomicBool>,
+    progress: &dyn Fn(Progress),
+) -> Result<()> {
+    let renderer = graphics.renderer(|| {}).await?;
+    crtsim_media::export_sequence(video, path, config, options, renderer, cancel, progress)
+}
+
+/// A video's frames as numbered PNGs, downloaded in one zip.
+#[cfg(target_arch = "wasm32")]
+async fn export_sequence(
+    graphics: &mut Graphics,
+    video: &Video,
+    config: &Config,
+    options: &Options,
+    path: &Path,
+    cancel: &Arc<AtomicBool>,
+    progress: &dyn Fn(Progress),
+) -> Result<()> {
+    let renderer = graphics.renderer(|| {}).await?;
+    let bytes = crtsim_media::jobs::export_sequence(
+        video,
+        config,
+        options,
+        async |span| crate::frames::open(video, span, cancel).await,
+        async |sequence, frame, config| {
+            crtsim_media::jobs::render(renderer, sequence, frame, config, cancel).await
+        },
+        crtsim_media::Zipped::new(path),
+        cancel,
+        progress,
+    )
+    .await?;
+    files::deliver(path, &bytes, "application/zip")
 }
 
 /// A whole video exported in a browser without FFmpeg, and downloaded. Its frames and sound

@@ -765,6 +765,8 @@ mod tests {
             source: None,
             built_in: project::BuiltIn::VideoTestCard,
             frame: 3,
+            sequence_fps: None,
+            embedded: vec![],
             config: Config::general(),
             options: Default::default(),
             queue: vec![],

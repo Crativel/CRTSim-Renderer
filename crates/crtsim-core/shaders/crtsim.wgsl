@@ -14,7 +14,7 @@ struct Params {
     bloom: vec4<f32>, // amount, power, spread, the tube's widening either side
     processing: vec4<f32>, // linear-light surface/bloom path, interlaced, field scanned this tick, screen only
     backdrop: vec4<f32>, // colour where neither the glass nor the bezel is, the view's widening
-    post: vec4<f32>, // bloom read through the picture's mipmaps, glow floor, faceted glass, unused
+    post: vec4<f32>, // bloom read through the picture's mipmaps, glow floor, faceted glass, title-screen static
     finish: vec4<f32>, // brightness's power, FXAA level, tate's quarter turns, second blur's spread
     picture: vec4<f32>, // pixel aspect, TV static, its cycle in seconds, its clock in 60ths
 };
@@ -44,8 +44,7 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
 // The level 8-bit history holds each channel's glow at once lit, when the glow floor is on: the
 // brightest level its persistence rounds back to itself, none where a frame of no time keeps
 // all of it.
-fn glow_floor() -> vec3<f32> {
-    let kept=p.persistence.rgb;
+fn glow_floor(kept: vec3<f32>) -> vec3<f32> {
     let level=min(floor(0.5/max(vec3(1.)-kept,vec3(0.000001))),vec3(255.))/255.;
     return select(vec3(0.),level,(kept<vec3(1.)) & vec3(p.post.y>0.5));
 }
@@ -69,8 +68,36 @@ fn static_strength() -> f32 {
     let fade=clamp((0.5-u)/0.1333333,0.,1.)+clamp((u-0.8666667)/0.1333333,0.,1.);
     return p.picture.y*clamp(select(fade,1.,u<0.3666667),0.,1.);
 }
+// Static that hangs in the air rather than flickering: a lattice of values eased between, for
+// the warp below.
+fn drift(at: vec2<f32>, seed: u32) -> f32 {
+    let cell=vec2<i32>(floor(at)); let f=fract(at); let e=f*f*(vec2(3.)-2.*f);
+    let x=u32(cell.x+4096); let y=u32(cell.y+4096);
+    return mix(mix(static_hash(x,y,seed),static_hash(x+1u,y,seed),e.x),
+        mix(static_hash(x,y+1u,seed),static_hash(x+1u,y+1u,seed),e.x),e.y);
+}
+// The title screen's kind, after Super Win the Game's: noise times a texture of lines, over
+// the picture warped across by six octaves of drifting noise. The noise, the lines and the
+// drift are this renderer's own.
+fn title_at(uv: vec2<f32>, strength: f32) -> vec3<f32> {
+    let t=p.picture.w/60.;
+    var warp=0.; var reach=0.5; var scale=2.;
+    for (var octave=0u; octave<6u; octave++) {
+        warp+=(drift(vec2(uv.x*scale*0.5,uv.y*scale*2.+t*(0.6+0.35*f32(octave))),octave)-0.5)*reach;
+        reach*=0.5; scale*=2.;
+    }
+    let shown=textureSampleLevel(source,point_clamp,
+        vec2(uv.x+warp*strength*0.6,uv.y+warp*strength*0.08),0.).rgb;
+    let texel=vec2<u32>(clamp(uv*p.size.xy,vec2(0.),p.size.xy-vec2(1.)));
+    // Each beat of the lines lasts four sixtieths, so they stutter down the screen.
+    let beat=u32(p.picture.w)/4u;
+    let lines=(0.35+0.65*static_hash(texel.y/2u,7u,beat))*select(0.6,1.,texel.y%2u==0u);
+    let snow=static_hash(texel.x/2u,texel.y,u32(p.picture.w))*lines;
+    return mix(shown,vec3(snow),strength);
+}
 fn picture_at(uv: vec2<f32>, strength: f32) -> vec3<f32> {
     if strength<=0. { return textureSampleLevel(source,point_clamp,uv,0.).rgb; }
+    if p.post.w>0.5 { return title_at(uv,strength); }
     let t=p.picture.w/60.;
     let row=uv.y;
     let waver=(sin(6.2831853*(row*2.3+t*1.7))+0.5*sin(6.2831853*(row*5.9-t*3.1))
@@ -110,11 +137,13 @@ fn picture_at(uv: vec2<f32>, strength: f32) -> vec3<f32> {
     color = clamp(color+offset*p.signal.x*mix(vec3(1.),a,p.signal.z),vec3(0.),vec3(1.));
     // Interlaced: the beam skips the other field's rows this tick; they only decay below.
     if p.processing.y>0.5 && (u32(q.position.y)%2u)!=u32(p.processing.z) { color=vec3(0.); }
-    let held = glow_floor();
+    // The game's title screen holds its glow at an even grey while its static shows.
+    let kept = mix(p.persistence.rgb,vec3(0.25),select(0.,strength,p.post.w>0.5));
+    let held = glow_floor(kept);
     let pl = max(textureSampleLevel(previous,point_clamp,q.uv-dx,0.).rgb,held);
     let pr = max(textureSampleLevel(previous,point_clamp,q.uv+dx,0.).rgb,held);
     let pc = max(textureSampleLevel(previous,point_clamp,q.uv,0.).rgb,held);
-    color = max(color,p.persistence.rgb*(pc+(pl+pr)*p.signal.y)/(1.+2.*p.signal.y));
+    color = max(color,kept*(pc+(pl+pr)*p.signal.y)/(1.+2.*p.signal.y));
     return vec4(clamp(color,vec3(0.),vec3(1.)),1.);
 }
 

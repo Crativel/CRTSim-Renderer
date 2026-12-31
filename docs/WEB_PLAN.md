@@ -68,7 +68,7 @@ order; the polish track can run alongside.
 - **App data in IndexedDB.** The store has two places: the desktop's folder, and the browser's
   storage for the site, read whole when the page starts and written through on each change.
   A browser session keeps the settings; the picture is picked again.
-- **Not in the browser yet**, and saying so: video (step 7), projects and batch export. Nothing
+- **Not in the browser at first**, and saying so: video (step 7), projects and batch export, all of which came later. Nothing
   is downloaded but the page itself.
 - **The page** checks for WebGPU and for a graphics adapter first, and explains what to do for
   each, or to get the desktop app. If the browser takes the device away later, the app tells

@@ -1,6 +1,6 @@
 //! The web app: the whole app in a browser page, drawing and rendering on WebGPU. The page
 //! (`web/index.html`) checks for WebGPU and then calls `start`.
-use crate::{app_data, worker, App};
+use crate::{app_data, project::Embedded, worker, App};
 use anyhow::{anyhow, Context, Result};
 use std::{cell::RefCell, collections::BTreeMap, sync::Arc};
 use wasm_bindgen::{prelude::*, JsCast};
@@ -130,10 +130,10 @@ pub fn download(name: &str, bytes: &[u8], mime: &str) -> Result<()> {
     Ok(())
 }
 
-/// Shows the browser's file picker for one file ending in one of `extensions`, and reads the
-/// file picked: its name and contents, or nothing when the picker is cancelled. The browser
+/// Shows the browser's file picker for one file ending in one of `extensions`, or `many`, and
+/// reads what is picked: names and contents, none when the picker is cancelled. The browser
 /// shows it only soon after a click or key press, which is how every picker here is asked for.
-pub async fn pick(extensions: &[&str]) -> Result<Option<(String, Vec<u8>)>> {
+pub async fn pick(extensions: &[&str], many: bool) -> Result<Vec<Embedded>> {
     let document = web_sys::window()
         .and_then(|window| window.document())
         .context("No page")?;
@@ -144,6 +144,7 @@ pub async fn pick(extensions: &[&str]) -> Result<Option<(String, Vec<u8>)>> {
         .unchecked_into();
     input.set_type("file");
     input.set_hidden(true);
+    input.set_multiple(many);
     let accept: Vec<String> = extensions.iter().map(|e| format!(".{e}")).collect();
     input.set_accept(&accept.join(","));
     let mut settle = None;
@@ -162,16 +163,85 @@ pub async fn pick(extensions: &[&str]) -> Result<Option<(String, Vec<u8>)>> {
     input.click();
     let _ = JsFuture::from(answered).await;
     input.remove();
-    let Some(file) = input.files().and_then(|files| files.get(0)) else {
-        return Ok(None);
-    };
-    let bytes = JsFuture::from(file.array_buffer())
+    match input.files() {
+        Some(files) => read_all(&files).await,
+        None => Ok(vec![]),
+    }
+}
+
+/// The names and contents of `files`.
+async fn read_all(files: &web_sys::FileList) -> Result<Vec<Embedded>> {
+    let mut read = vec![];
+    for index in 0..files.length() {
+        let Some(file) = files.get(index) else {
+            continue;
+        };
+        let bytes = JsFuture::from(file.array_buffer())
+            .await
+            .map_err(|_| anyhow!("The browser could not read {}", file.name()))?;
+        read.push(Embedded {
+            name: file.name(),
+            contents: crtsim_media::Contents(js_sys::Uint8Array::new(&bytes).to_vec().into()),
+        });
+    }
+    Ok(read)
+}
+
+/// Calls `opened` with the files of each paste into the page that has any, such as a
+/// screenshot, for as long as the page is open.
+pub fn on_paste(opened: impl Fn(Vec<Embedded>) + 'static) {
+    let opened = std::rc::Rc::new(opened);
+    let pasted =
+        Closure::<dyn Fn(web_sys::ClipboardEvent)>::new(move |event: web_sys::ClipboardEvent| {
+            let Some(files) = event.clipboard_data().and_then(|data| data.files()) else {
+                return;
+            };
+            if files.length() == 0 {
+                return;
+            }
+            let opened = opened.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                match read_all(&files).await {
+                    Ok(files) => opened(files),
+                    Err(e) => web_sys::console::error_1(&format!("{e:#}").into()),
+                }
+            });
+        });
+    if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+        let _ = document.add_event_listener_with_callback("paste", pasted.as_ref().unchecked_ref());
+    }
+    pasted.forget();
+}
+
+/// The picture in the clipboard as a PNG, if it holds one. The browser may ask the person
+/// first, and some refuse a page this altogether.
+pub async fn read_clipboard() -> Result<Option<Vec<u8>>> {
+    let clipboard = web_sys::window()
+        .context("No browser window")?
+        .navigator()
+        .clipboard();
+    let refused = |_| anyhow!("this browser did not let the page read the clipboard. Press Ctrl+V");
+    let items: js_sys::Array = JsFuture::from(clipboard.read())
         .await
-        .map_err(|_| anyhow!("The browser could not read {}", file.name()))?;
-    Ok(Some((
-        file.name(),
-        js_sys::Uint8Array::new(&bytes).to_vec(),
-    )))
+        .map_err(refused)?
+        .unchecked_into();
+    for item in items.iter() {
+        let item: web_sys::ClipboardItem = item.unchecked_into();
+        let held = item
+            .types()
+            .iter()
+            .any(|kind| kind.as_string().is_some_and(|kind| kind == "image/png"));
+        if !held {
+            continue;
+        }
+        let blob: web_sys::Blob = JsFuture::from(item.get_type("image/png"))
+            .await
+            .map_err(failed)?
+            .unchecked_into();
+        let bytes = JsFuture::from(blob.array_buffer()).await.map_err(failed)?;
+        return Ok(Some(js_sys::Uint8Array::new(&bytes).to_vec()));
+    }
+    Ok(None)
 }
 
 /// `image` as a lossy still WebP at `quality` (0–100), from the browser's own encoder. A
@@ -204,6 +274,26 @@ pub async fn lossy_webp(image: &image::RgbaImage, quality: u8) -> Result<Vec<u8>
     .unchecked_into();
     let bytes = JsFuture::from(blob.array_buffer()).await.map_err(failed)?;
     Ok(js_sys::Uint8Array::new(&bytes).to_vec())
+}
+
+/// Fills the screen with the page, or gives it back. A browser that will not, as on an iPhone,
+/// leaves the page filling its window.
+pub fn fill_screen(fill: bool) {
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return;
+    };
+    if !fill {
+        document.exit_fullscreen();
+    } else if let Some(page) = document.document_element() {
+        let _ = page.request_fullscreen();
+    }
+}
+
+/// Whether the page fills the screen.
+pub fn fills_screen() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .is_some_and(|document| document.fullscreen_element().is_some())
 }
 
 /// Waits `milliseconds`, letting the page draw meanwhile.

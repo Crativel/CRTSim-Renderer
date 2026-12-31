@@ -10,7 +10,7 @@ use crate::{
     probe::{Contents, Source, Track, TrackKind, Video},
 };
 use anyhow::{bail, ensure, Context, Result};
-use crtsim_core::{config, test_clip};
+use crtsim_core::{attract, config, test_clip};
 use image::{codecs::gif::GifDecoder, AnimationDecoder, ImageDecoder, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -280,6 +280,109 @@ pub(crate) fn probe_sheet(path: PathBuf) -> Result<Video> {
     video(path, size, delays, "sprite sheet", source, None)
 }
 
+/// The numbered pictures `pattern` names as a video of `fps` frames a second.
+pub fn image_sequence(pattern: &crate::Pattern, fps: f64) -> Result<Video> {
+    let folder = match pattern.folder() {
+        folder if folder.as_os_str().is_empty() => Path::new("."),
+        folder => folder,
+    };
+    let folder = folder
+        .canonicalize()
+        .with_context(|| format!("Cannot open the folder {}", folder.display()))?;
+    let path = folder.join(pattern.path().file_name().unwrap_or_default());
+    let pattern = crate::Pattern::parse(&path).context("Not an image sequence")?;
+    held(
+        path,
+        Source::Sequence(Arc::new(crate::ImageSequence::open(&pattern)?)),
+        fps,
+        None,
+    )
+}
+
+/// Numbered pictures a browser handed over, as a video of `fps` frames a second.
+pub fn sequence_from_files(files: Vec<(PathBuf, Contents)>, fps: f64) -> Result<Video> {
+    let name = files
+        .first()
+        .and_then(|(name, _)| crate::Pattern::of_frame(name))
+        .map_or("Image sequence".into(), |pattern| pattern.path());
+    let sequence = crate::ImageSequence::from_files(files)?;
+    held(name, Source::Sequence(Arc::new(sequence)), fps, None)
+}
+
+/// The picture `image`, called `name`, shown for `seconds`: a clip of a still.
+pub fn still_clip(name: PathBuf, image: Arc<RgbaImage>, seconds: f64) -> Result<Video> {
+    ensure!(
+        seconds.is_finite() && (0.1..=600.).contains(&seconds),
+        "A still's clip must last 0.1 to 600 seconds"
+    );
+    let source = Source::Still(crate::Still(image));
+    held(name, source, STILL_FPS, Some(seconds))
+}
+
+/// The rate a still's clip runs at: a CRT's own, so static and alternating artifacts move as
+/// they do on one.
+const STILL_FPS: f64 = 60.;
+
+/// A video made here whose frames each show for the same time: `seconds` of a still, or a
+/// sequence's every picture.
+fn held(path: PathBuf, source: Source, fps: f64, seconds: Option<f64>) -> Result<Video> {
+    ensure!(
+        fps.is_finite() && (1.0..=240.0).contains(&fps),
+        "The frame rate must be 1–240 per second"
+    );
+    let (size, frames, codec) = match &source {
+        Source::Sequence(sequence) => (sequence.size, sequence.len() as u64, "image sequence"),
+        Source::Still(still) => {
+            let frames = (seconds.unwrap_or(1.) * fps).round().max(1.) as u64;
+            (still.0.dimensions(), frames, "still")
+        }
+        _ => bail!("Only sequences and stills hold each frame for the same time"),
+    };
+    config::validate_size(size)?;
+    ensure!(
+        frames <= MAX_FRAMES as u64,
+        "The sequence has too many frames"
+    );
+    let millis = (fps * 1000.).round() as u64;
+    let divisor = gcd(millis, 1000);
+    Ok(Video {
+        metadata: Default::default(),
+        tracks: vec![Track {
+            index: 0,
+            kind: TrackKind::Video,
+            codec: codec.into(),
+            offset: 0.,
+            language: None,
+            title: None,
+        }],
+        start: 0.,
+        path,
+        size,
+        fps: millis as f64 / 1000.,
+        rate: format!("{}/{}", millis / divisor, 1000 / divisor),
+        duration: frames as f64 * 1000. / millis as f64,
+        audio: false,
+        audio_offset: 0.,
+        hdr: false,
+        stream: 0,
+        frames: Some(frames),
+        source,
+        contents: None,
+        subtitle: None,
+    })
+}
+
+impl Video {
+    /// This sequence of pictures played at `fps` frames a second; any other video as it is,
+    /// since only a sequence's files do not say how fast they go.
+    pub fn at_rate(&self, fps: f64) -> Result<Self> {
+        match &self.source {
+            Source::Sequence(_) => held(self.path.clone(), self.source.clone(), fps, None),
+            _ => Ok(self.clone()),
+        }
+    }
+}
+
 /// An animation made here, as a video whose frames show for `delays` milliseconds each.
 fn video(
     path: PathBuf,
@@ -328,7 +431,28 @@ fn video(
 /// The video test card: ten seconds of pixel-art gameplay at 60 frames per second, drawn here,
 /// so it opens, plays and exports as an animation does, without a file or FFmpeg to read it.
 pub fn test_clip() -> Video {
-    let fps = test_clip::FPS;
+    // Not a file: what the app calls it.
+    drawn(
+        "Video test card",
+        Source::TestClip,
+        test_clip::FPS,
+        test_clip::FRAMES,
+    )
+}
+
+/// The pictures a television shows when nobody plays, for the title screen's static to cross
+/// between: seven, for fifteen seconds each, drawn here.
+pub fn attract_clip() -> Video {
+    drawn(
+        "Title screen",
+        Source::Attract,
+        attract::FPS,
+        attract::FRAMES,
+    )
+}
+
+/// `frames` frames drawn here at `fps` a second, called `name`.
+fn drawn(name: &str, source: Source, fps: u32, frames: u64) -> Video {
     Video {
         metadata: Default::default(),
         tracks: vec![Track {
@@ -340,18 +464,17 @@ pub fn test_clip() -> Video {
             title: None,
         }],
         start: 0.,
-        // Not a file: what the app calls it.
-        path: "Video test card".into(),
+        path: name.into(),
         size: test_clip::SIZE,
         fps: f64::from(fps),
         rate: format!("{fps}/1"),
-        duration: test_clip::FRAMES as f64 / f64::from(fps),
+        duration: frames as f64 / f64::from(fps),
         audio: false,
         audio_offset: 0.,
         hdr: false,
         stream: 0,
-        frames: Some(test_clip::FRAMES),
-        source: Source::TestClip,
+        frames: Some(frames),
+        source,
         contents: None,
         subtitle: None,
     }
@@ -433,8 +556,12 @@ enum Maker {
     File(Origin, AnimationFormat),
     /// Cut from a sprite sheet.
     Sheet(Arc<crate::Sheet>),
-    /// Drawn by the video test card.
-    TestClip,
+    /// Read one by one from numbered pictures.
+    Sequence(Arc<crate::ImageSequence>),
+    /// The same picture every time.
+    Still(Arc<RgbaImage>),
+    /// Drawn by the video test card, or by the title screen's pictures.
+    Drawn(fn(u64) -> RgbaImage),
 }
 
 /// Which frames of a video made here to read, in order, and where they come from. It can move
@@ -445,7 +572,7 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    /// The frames of `video` that `request` asks for: an animation's, or the video test card's.
+    /// The frames of `video` that `request` asks for, when they are made here.
     pub(crate) fn new(video: &Video, request: &Request) -> Result<Self> {
         match &video.source {
             Source::Animated { format, delays } => Ok(Self {
@@ -456,20 +583,27 @@ impl Plan {
                 maker: Maker::Sheet(sheet.clone()),
                 frames: schedule(sheet.delays(), request)?,
             }),
-            Source::TestClip => {
-                let fps = f64::from(test_clip::FPS);
-                let starts: Vec<f64> = (0..test_clip::FRAMES)
-                    .map(|frame| frame as f64 / fps)
-                    .collect();
-                Ok(Self {
-                    maker: Maker::TestClip,
-                    frames: schedule_starts(&starts, video.duration, request)?,
-                })
+            Source::TestClip => Self::steady(Maker::Drawn(test_clip::frame), video, request),
+            Source::Attract => Self::steady(Maker::Drawn(attract::frame), video, request),
+            Source::Sequence(sequence) => {
+                Self::steady(Maker::Sequence(sequence.clone()), video, request)
             }
+            Source::Still(still) => Self::steady(Maker::Still(still.0.clone()), video, request),
             Source::Ffmpeg | Source::Demuxed(_) => {
                 bail!("Only animations and the video test card are made here")
             }
         }
+    }
+
+    /// The frames of a `video` whose frames all show for the same time, from `maker`.
+    fn steady(maker: Maker, video: &Video, request: &Request) -> Result<Self> {
+        let starts: Vec<f64> = (0..video.frames.unwrap_or_default())
+            .map(|frame| frame as f64 / video.fps)
+            .collect();
+        Ok(Self {
+            maker,
+            frames: schedule_starts(&starts, video.duration, request)?,
+        })
     }
 
     /// Starts reading the frames, on the calling thread.
@@ -483,7 +617,9 @@ impl Plan {
                 current: RgbaImage::new(0, 0),
             }),
             Maker::Sheet(sheet) => Planned(Making::Cut(sheet, self.frames.into_iter())),
-            Maker::TestClip => Planned(Making::Drawn(self.frames.into_iter())),
+            Maker::Sequence(sequence) => Planned(Making::Read(sequence, self.frames.into_iter())),
+            Maker::Still(still) => Planned(Making::Same(still, self.frames.len())),
+            Maker::Drawn(draw) => Planned(Making::Drawn(draw, self.frames.into_iter())),
         })
     }
 }
@@ -505,9 +641,13 @@ enum Making {
         current: RgbaImage,
     },
     /// Drawn each on its own, so a frame far into the clip is as quick as the first.
-    Drawn(std::vec::IntoIter<usize>),
+    Drawn(fn(u64) -> RgbaImage, std::vec::IntoIter<usize>),
     /// Cut from a sprite sheet each on its own.
     Cut(Arc<crate::Sheet>, std::vec::IntoIter<usize>),
+    /// Read from numbered pictures each on its own.
+    Read(Arc<crate::ImageSequence>, std::vec::IntoIter<usize>),
+    /// One picture, this many times more.
+    Same(Arc<RgbaImage>, usize),
 }
 
 impl Iterator for Planned {
@@ -515,8 +655,13 @@ impl Iterator for Planned {
 
     fn next(&mut self) -> Option<Self::Item> {
         match &mut self.0 {
-            Making::Drawn(plan) => plan.next().map(|frame| Ok(test_clip::frame(frame as u64))),
+            Making::Drawn(draw, plan) => plan.next().map(|frame| Ok(draw(frame as u64))),
             Making::Cut(sheet, plan) => plan.next().map(|frame| Ok(sheet.frame(frame))),
+            Making::Read(sequence, plan) => plan.next().map(|frame| sequence.frame(frame)),
+            Making::Same(still, left) => {
+                *left = left.checked_sub(1)?;
+                Some(Ok(RgbaImage::clone(still)))
+            }
             Making::Decoded {
                 frames,
                 plan,

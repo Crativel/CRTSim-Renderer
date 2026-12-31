@@ -1,5 +1,32 @@
 # Portable releases (Phase 4)
 
+## v1.9.0
+
+- **The interface, redrawn.** Seven themes built on the backlit shots of 1990s cel animation: what is
+  on is light shone through, a white core in a coloured halo, and what is off is flat paint. **Wired**,
+  the new default, is power lines at dusk over stained violet shadows; **Backlit Cel** a painted night
+  by the sea; Paper Light is now an animator's layout sheet, and Sky Diary, CRT Dark, Luna Blue and
+  Classic Platinum have scenery, lettering and section plates of their own. A theme already chosen is
+  kept. The scenery moves only with full Effects, and nothing is ever drawn over the picture.
+- **Live input.** A camera, a screen or a window through the CRT as it happens, from **File → Live
+  input**, in the web app too. The desktop needs FFmpeg for it.
+- **Just the TV.** F11 leaves only the picture, filling the screen, over a still, a clip, a live input
+  or a slideshow of a folder.
+- **Super Win the Game's title screen.** Its static, over seven original pictures, or over yours; in
+  the app, the CLI (`--title-screen`) and every shader port.
+- **Transitions.** Clips open and close with the game's door wipe or title fade (`--intro`, `--outro`).
+- **Before and after.** A picture half original and half CRT, saved or copied, and clips whose divider
+  sweeps from one to the other (`--compare`). A still exports as a clip too.
+- **Image sequences.** Numbered pictures open as a video, and a video exports as numbered PNGs.
+- **Clipboard.** Ctrl+V opens a screenshot, and Ctrl+C copies the CRT's picture at export resolution.
+- **Watched folders.** Files are rendered as they are saved, from the batch queue or `crtsim watch`.
+- **The OBS filter for Windows and macOS**, beside Linux's: `-obs-windows-x86_64.zip` and
+  `-obs-macos-universal.zip`. See [`ports/obs`](../ports/obs).
+- **Projects and batches in the web app.** A project downloads with its media inside, and a batch
+  downloads each file as it finishes.
+- **Fixed:** opening a tool window, such as the preset gallery, while a preview rendered could close
+  the app, most likely the first time it ran on a computer.
+
 ## v1.8.5
 
 - **New repository owner.** The repository now lives under `Crativel`. The app's update check, the
@@ -387,7 +414,8 @@ The preset schema remains version 1 and is compatible with v0.1.0 files.
 
 The **Portable packages** workflow builds downloadable Actions artifacts for each manual workflow run, and for pull requests that change packaging: the workflow itself, `tools/package.py`, `tools/build_web.py`, `packaging/`, `ports/`, `web/` or `Cargo.lock`.
 The Linux job also writes `CRTSim-Renderer-vX.Y.Z-retroarch.zip` and `CRTSim-Renderer-vX.Y.Z-reshade.zip`, the RetroArch
-and ReShade presets its CLI exports, and the OBS job builds the filter into `CRTSim-Renderer-vX.Y.Z-obs-linux-x86_64.zip`.
+and ReShade presets its CLI exports, and the OBS jobs build the filter into
+`CRTSim-Renderer-vX.Y.Z-obs-windows-x86_64.zip`, `-obs-macos-universal.zip` and `-obs-linux-x86_64.zip`.
 Other pull requests are built and tested by the validation workflow only.
 A `v*` tag builds the same packages and creates a **draft** GitHub release after every packaging job succeeds.
 Review and publish the draft manually. This workflow does not create tags or merge pull requests.
@@ -407,7 +435,7 @@ brings the web app and the new version to the site.
 | Web | ZIP of the web app, for a website to serve | Serve the files over HTTPS in a browser with WebGPU; the site does this at `aizumanga.neocities.org/crtsim/` |
 | RetroArch | ZIP of shader presets for the shipped looks | Copy its `crtsim-renderer` folder into RetroArch's `shaders` folder; see the README inside |
 | ReShade | ZIP of the effect and presets for the shipped looks | Copy its `reshade-shaders` folder into the game's folder and pick a preset in ReShade's overlay; see the README inside |
-| OBS Studio 30, Linux x86_64 | ZIP of the filter plugin, its data and the shipped looks | Install it as the README inside says, then add **CRTSim Renderer** to a source's filters |
+| OBS Studio 30 and later, for Windows x86_64, macOS (Apple silicon and Intel) and Linux x86_64 | ZIP of the filter plugin, its data and the shipped looks | Install it as the README inside says, then add **CRTSim Renderer** to a source's filters |
 
 ### With a package manager
 
@@ -551,7 +579,7 @@ downloads, after their SHA256SUMS are checked:
 | `web` | `-web.zip` | The web app, to play in the browser |
 | `editors-windows`, `editors-mac`, `editors-linux` | `-editors-<system>.zip` | The OpenFX effect and the frei0r filter |
 | `aseprite` | `.aseprite-extension` | The Aseprite extension, as the file Aseprite installs |
-| `retroarch`, `reshade`, `obs-linux`, `godot` | Their ZIPs | The shader presets, the OBS filter and the Godot add-on |
+| `retroarch`, `reshade`, `obs-linux`, `obs-windows`, `obs-mac`, `godot` | Their ZIPs | The shader presets, the OBS filter and the Godot add-on |
 
 To set it up, once:
 

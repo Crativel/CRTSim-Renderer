@@ -68,7 +68,12 @@ impl Decoder {
                 }
             }
             Source::Demuxed(_) => anyhow::bail!("This video is decoded by the browser"),
-            Source::Animated { .. } | Source::Sheet(_) | Source::TestClip => {
+            Source::Animated { .. }
+            | Source::Sheet(_)
+            | Source::Sequence(_)
+            | Source::Still(_)
+            | Source::TestClip
+            | Source::Attract => {
                 let plan = animated::Plan::new(video, request)?;
                 let (decoding, frames) = animated::Decoding::start(plan, QUEUED_FRAMES, cancel);
                 Self {

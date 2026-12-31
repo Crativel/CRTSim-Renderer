@@ -131,34 +131,103 @@ jobs:
             package-smoke/*.png
           if-no-files-found: error
           retention-days: 14
-  # The OBS filter for Linux, built against the OBS 30 that Ubuntu 24.04 packages; the
-  # desktop's Linux packages are built on an older system, whose OBS is too old for it.
+  # The OBS filter. For Linux it is built against the OBS 30 that Ubuntu 24.04 packages; the
+  # desktop's Linux packages are built on an older system, whose OBS is too old for it. For
+  # Windows and macOS it is built with the headers of that OBS's source.
   obs:
     if: inputs.release_tag == ''
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: obs-linux-x86_64
+          - os: windows-latest
+            platform: obs-windows-x86_64
+          - os: macos-26
+            platform: obs-macos-universal
+    runs-on: ${{ matrix.os }}
+    env:
+      OBS_VERSION: 30.0.2
+      OBS_SOURCE_SHA256: be12c3ad0a85713750d8325e4b1db75086223402d7080d0e3c2833d7c5e83c27
+      OBS_WINDOWS_SHA256: 960c98edcafeb07a34086cda1791fb8993c8000606b2e4c5171cadcdeb0e6672
+      OBS_MACOS_SHA256: 0675946528f677a45b0b14aca06db69986b37a7f1f60337c3b7f2e458ee6a7d7
+      OBS_DOWNLOADS: https://github.com/obsproject/obs-studio/releases/download
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Build the filter and the command line that writes its data
+      - name: The command line that writes the filter's data
+        run: cargo build --release --locked -p crtsim-cli
+      - name: Build the filter
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y libobs-dev
-          cargo build --release --locked -p crtsim-cli
           cmake -S ports/obs -B build/obs -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
           cmake --build build/obs
       # The filter names no libobs, so the Flatpak's libobs.so.30 serves as well as Ubuntu's
       # libobs.so.0, and so the linker no longer catches a symbol OBS 30 lacks: loading it after
       # libobs, binding every symbol, does.
       - name: Check the filter binds to the libobs OBS has loaded
+        if: runner.os == 'Linux'
         run: |
           if readelf -d build/obs/crtsim-renderer.so | grep -q 'NEEDED.*libobs'; then
             echo "The filter names a libobs, which the Flatpak's OBS may not have" >&2
             exit 1
           fi
           python3 -c "import ctypes, os; ctypes.CDLL('libobs.so.0', os.RTLD_GLOBAL | os.RTLD_NOW); ctypes.CDLL('./build/obs/crtsim-renderer.so', os.RTLD_NOW)"
+      - name: OBS's headers
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          mkdir -p build
+          curl --fail --location --retry 3 -o build/obs-source.tar.gz "https://github.com/obsproject/obs-studio/archive/refs/tags/$OBS_VERSION.tar.gz"
+          python -c "import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest() != sys.argv[2])" build/obs-source.tar.gz "$OBS_SOURCE_SHA256"
+          tar -xzf build/obs-source.tar.gz -C build "obs-studio-$OBS_VERSION/libobs"
+      - name: Build the filter
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cmake -S ports/obs -B build/obs -A x64 -DCRTSIM_LIBOBS_SOURCE="$PWD/build/obs-studio-$OBS_VERSION/libobs" -DCRTSIM_OBS_TEST=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+          cmake --build build/obs --config Release
+      # In OBS itself: its Direct3D compiles the filter's every shader and draws with them.
+      - name: Check the filter draws in OBS
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 -o build/obs.zip "$OBS_DOWNLOADS/$OBS_VERSION/OBS-Studio-$OBS_VERSION.zip"
+          python -c "import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest() != sys.argv[2])" build/obs.zip "$OBS_WINDOWS_SHA256"
+          python -m zipfile -e build/obs.zip build/obs-windows
+          cp build/obs/Release/crtsim-obs-render.exe build/obs-windows/bin/64bit/
+          mkdir -p build/obs-check
+          ./target/release/crtsim.exe obs-plugin-data --output-dir build/obs-check/data
+          python tools/check_obs_filter.py build/obs-windows/bin/64bit/crtsim-obs-render.exe build/obs/Release/crtsim-renderer.dll build/obs-check
+      - name: Build the filter
+        if: runner.os == 'macOS'
+        run: |
+          cmake -S ports/obs -B build/obs -DCMAKE_BUILD_TYPE=Release -DCRTSIM_LIBOBS_SOURCE="$PWD/build/obs-studio-$OBS_VERSION/libobs" -DCMAKE_OSX_ARCHITECTURES='arm64;x86_64' -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+          cmake --build build/obs
+          lipo -archs build/obs/crtsim-renderer.plugin/Contents/MacOS/crtsim-renderer
+      # It names no libobs here either, so what it leaves undefined must be there in OBS's own.
+      - name: Check OBS has all the filter uses of it
+        if: runner.os == 'macOS'
+        run: |
+          curl --fail --location --retry 3 -o build/obs.dmg "$OBS_DOWNLOADS/$OBS_VERSION/OBS-Studio-$OBS_VERSION-macOS-Apple.dmg"
+          echo "$OBS_MACOS_SHA256  build/obs.dmg" | shasum -a 256 -c
+          hdiutil attach -quiet -nobrowse -mountpoint build/obs-volume build/obs.dmg
+          nm -gUj build/obs-volume/OBS.app/Contents/Frameworks/libobs.framework/Versions/A/libobs | sort > build/obs-has.txt
+          nm -m -u -arch arm64 build/obs/crtsim-renderer.plugin/Contents/MacOS/crtsim-renderer | grep 'dynamically looked up' | awk '{print $3}' | sort > build/filter-uses.txt
+          hdiutil detach -quiet build/obs-volume
+          test -s build/filter-uses.txt
+          missing="$(comm -23 build/filter-uses.txt build/obs-has.txt)"
+          if [ -n "$missing" ]; then
+            echo "OBS $OBS_VERSION has no: $missing" >&2
+            exit 1
+          fi
       - name: Package the filter
         shell: bash
         env:
+          PACKAGE_PLATFORM: ${{ matrix.platform }}
           REF_NAME: ${{ github.ref_name }}
           REF_TYPE: ${{ github.ref_type }}
         run: |
@@ -167,13 +236,14 @@ jobs:
           else
             version="preview-${GITHUB_SHA:0:8}"
           fi
-          python tools/package.py --platform obs-linux-x86_64 --version "$version"
-          (cd dist && sha256sum -- *.zip > SHA256SUMS-obs-linux-x86_64.txt && cat SHA256SUMS-obs-linux-x86_64.txt)
+          python tools/package.py --platform "$PACKAGE_PLATFORM" --version "$version"
+          python -c "from pathlib import Path; import hashlib; p=Path('dist'); (p/'SHA256SUMS-${{ matrix.platform }}.txt').write_text(''.join(hashlib.sha256(f.read_bytes()).hexdigest()+'  '+f.name+'\n' for f in sorted(p.glob('*.zip'))), newline='\n')"
+          cat "dist/SHA256SUMS-$PACKAGE_PLATFORM.txt"
           # Kept under dist/ in the artifact, where the release looks for every package.
           mkdir -p artifact/dist && mv dist/*.zip dist/*.txt artifact/dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: CRTSim-Renderer-obs-linux-x86_64
+          name: CRTSim-Renderer-${{ matrix.platform }}
           path: artifact/
           if-no-files-found: error
           retention-days: 14
@@ -251,7 +321,7 @@ jobs:
         shell: bash
         run: |
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --verify-tag --draft --title "CRTSim Renderer $RELEASE_TAG" --notes 'Portable desktop and CLI packages, the web app the site serves, the CRT as RetroArch shader presets, ReShade presets and an OBS filter for Linux, as an OpenFX effect and a frei0r filter for video editors (see docs/EDITORS.md), and an Aseprite extension (see docs/ASEPRITE.md). See the included README and docs/RELEASES.md. Video requires a separate FFmpeg/ffprobe installation. macOS is ad-hoc signed only, without Apple Developer ID signing or notarization.'
+            gh release create "$RELEASE_TAG" --verify-tag --draft --title "CRTSim Renderer $RELEASE_TAG" --notes 'Portable desktop and CLI packages, the web app the site serves, the CRT as RetroArch shader presets, ReShade presets and an OBS filter for Windows, macOS and Linux, as an OpenFX effect and a frei0r filter for video editors (see docs/EDITORS.md), and an Aseprite extension (see docs/ASEPRITE.md). See the included README and docs/RELEASES.md. Video requires a separate FFmpeg/ffprobe installation. macOS is ad-hoc signed only, without Apple Developer ID signing or notarization.'
           fi
           gh release upload "$RELEASE_TAG" packages/dist/*.zip packages/dist/*.tar.gz packages/dist/*.aseprite-extension packages/dist/*.AppImage packages/dist/*.AppImage.zsync packages/dist/SHA256SUMS-*.txt --clobber
   # The web app for a release published before its package existed, such as v0.7.0.

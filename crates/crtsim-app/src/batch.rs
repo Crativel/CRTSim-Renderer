@@ -2,8 +2,19 @@
 //! added, one at a time, in order. A batch export never replaces an existing file.
 use crate::*;
 use anyhow::{ensure, Result};
-use crtsim_media::Options;
+use crtsim_media::{Contents, Options};
 use serde::{Deserialize, Serialize};
+
+/// What a video's job is exported as: MKV, which keeps the most of its tracks; in a browser,
+/// the first video it encodes, or a GIF where it encodes none.
+fn video_extension() -> &'static str {
+    #[cfg(target_arch = "wasm32")]
+    return crate::web_encode::containers()
+        .first()
+        .map_or("gif", |container| container.extension());
+    #[cfg(not(target_arch = "wasm32"))]
+    "mkv"
+}
 
 /// The most jobs a queue, or a project's saved queue, holds.
 pub const MAX_JOBS: usize = 256;
@@ -18,6 +29,43 @@ pub struct Item {
     pub(crate) config: Config,
     pub(crate) options: Options,
     pub(crate) status: Status,
+    /// The file's contents where it has no path to read, as a browser hands it over. They are
+    /// not saved, so such a job is only run by the page it was added on.
+    #[serde(skip)]
+    pub(crate) contents: Option<Contents>,
+    /// Whether its export replaces the one made before it, as a watched folder's do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) replaces: bool,
+}
+
+/// A file for a new job.
+#[derive(Clone, Debug, PartialEq)]
+pub struct File {
+    pub path: PathBuf,
+    /// What is in it, where it has no path to read.
+    pub contents: Option<Contents>,
+}
+
+impl From<PathBuf> for File {
+    fn from(path: PathBuf) -> Self {
+        Self {
+            path,
+            contents: None,
+        }
+    }
+}
+
+impl File {
+    /// Whether it is exported as a video, by its name or by what is in it.
+    fn moves(&self) -> bool {
+        match &self.contents {
+            None => crtsim_media::MediaKind::of(&self.path).batch_as_video(),
+            Some(contents) => {
+                crtsim_media::MediaKind::of(&self.path) == crtsim_media::MediaKind::Video
+                    || crtsim_media::detect_bytes(&self.path, contents).is_some()
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -88,7 +136,7 @@ impl Queue {
     /// error once the queue is full; the jobs added before that stay.
     pub fn add(
         &mut self,
-        sources: Vec<PathBuf>,
+        sources: Vec<File>,
         folder: &Path,
         config: &Config,
         options: &Options,
@@ -100,7 +148,9 @@ impl Queue {
             );
             let output = self.output_for(&source, folder);
             self.items.push(Item {
-                source,
+                source: source.path,
+                contents: source.contents,
+                replaces: false,
                 output,
                 config: config.clone(),
                 options: options.clone(),
@@ -110,12 +160,66 @@ impl Queue {
         Ok(())
     }
 
+    /// Adds a job for `source`, saved into a watched folder, over whatever its last job wrote in
+    /// `folder`. The jobs already done for watched files make way once the queue is full.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn add_watched(
+        &mut self,
+        source: PathBuf,
+        folder: &Path,
+        config: &Config,
+        options: &Options,
+    ) {
+        let ours = |item: &Item| {
+            item.replaces && item.source == source && item.output.parent() == Some(folder)
+        };
+        let active = self.active;
+        if let Some((_, item)) = self
+            .items
+            .iter_mut()
+            .enumerate()
+            .find(|(index, item)| ours(item) && active != Some(*index))
+        {
+            item.config = config.clone();
+            item.options = options.clone();
+            item.status = Status::Pending;
+            return;
+        }
+        if self.items.len() >= MAX_JOBS && active.is_none() {
+            self.items
+                .retain(|item| !(item.replaces && item.status == Status::Done));
+        }
+        let before = self.items.len();
+        // The one exporting now is of the file before it was saved again; it goes to the same
+        // place, and this one after it.
+        let output = self
+            .items
+            .iter()
+            .find(|item| ours(item))
+            .map(|item| item.output.clone());
+        if self
+            .add(vec![source.clone().into()], folder, config, options)
+            .is_err()
+        {
+            return;
+        }
+        let item = &mut self.items[before];
+        item.replaces = true;
+        // Its name is its own, whatever was rendered there before the watching began.
+        let extension = item.output.extension().map(|e| e.to_os_string());
+        item.output = output.unwrap_or_else(|| {
+            folder
+                .join(format!("{}-crt", file_stem(&source)))
+                .with_extension(extension.unwrap_or_default())
+        });
+    }
+
     /// Where a job for `source` writes in `folder`: named after the source, as a video or a PNG
     /// as its kind asks, and numbered past any file that exists or another job will write.
-    fn output_for(&self, source: &Path, folder: &Path) -> PathBuf {
-        let stem = file_stem(source);
-        let extension = if crtsim_media::MediaKind::of(source).batch_as_video() {
-            "mkv"
+    fn output_for(&self, source: &File, folder: &Path) -> PathBuf {
+        let stem = file_stem(&source.path);
+        let extension = if source.moves() {
+            video_extension()
         } else {
             "png"
         };
@@ -158,7 +262,7 @@ impl Queue {
                 return None;
             };
             let item = &mut self.items[index];
-            if item.output.exists() {
+            if !item.replaces && item.output.exists() {
                 item.status = Status::Failed(
                     "Destination already exists. Remove it or add a new job; batch exports \
                      never intentionally replace existing files."
@@ -254,7 +358,7 @@ pub struct Settings {
 impl App {
     /// Asks for the files to add to the queue, unless `sources` already holds them, then the
     /// folder their exports go to.
-    fn pick_batch_files(&mut self, sources: Option<Vec<PathBuf>>, ctx: &egui::Context) {
+    pub(crate) fn pick_batch_files(&mut self, sources: Option<Vec<File>>, ctx: &egui::Context) {
         let settings = Settings {
             config: self.config.clone(),
             options: self.video_options.clone(),
@@ -272,7 +376,7 @@ impl App {
             Dropped::Open(path) => self.load(path),
             Dropped::Batch(sources) => {
                 self.status = format!("Choose a folder for the {} files' exports", sources.len());
-                self.pick_batch_files(Some(sources), ctx);
+                self.pick_batch_files(Some(sources.into_iter().map(File::from).collect()), ctx);
             }
         }
     }
@@ -281,7 +385,7 @@ impl App {
     pub(crate) fn add_batch_jobs(
         &mut self,
         settings: &Settings,
-        sources: Vec<PathBuf>,
+        sources: Vec<File>,
         folder: &Path,
     ) {
         let added = self
@@ -310,6 +414,7 @@ impl App {
         let status = format!("Batch export {}", job.source.display());
         let export = worker::Export::Batch {
             source: job.source,
+            contents: job.contents,
             options: job.options,
             config: job.config,
         };
@@ -332,10 +437,14 @@ impl App {
         let mut window = self.window_state("Batch export queue");
         let open =
             chrome::tool_window(ctx, "Batch export queue", [650., 560.], &mut window, |ui| {
-                ui.label(
+                ui.label(if cfg!(target_arch = "wasm32") {
+                    "Each job keeps the settings used when it was added, and downloads as it \
+                     finishes. Your browser may ask once whether this page may download several \
+                     files. The files are only kept while this page is open."
+                } else {
                     "Each job keeps the settings used when it was added. Videos use MKV to \
-                 preserve more tracks.",
-                );
+                     preserve more tracks."
+                });
                 ui.horizontal(|ui| {
                     if ui
                         .add_enabled(!self.modal_open(), egui::Button::new("Add files…"))
@@ -371,6 +480,8 @@ impl App {
                         self.queue.set_running(false);
                     }
                 });
+                #[cfg(not(target_arch = "wasm32"))]
+                self.watched_folder_ui(ui, ctx);
                 egui::ScrollArea::vertical()
                     .max_height(400.)
                     .show(ui, |ui| {
@@ -438,7 +549,7 @@ mod tests {
     /// A running queue of a job for each source, exporting into `folder`.
     fn queue(folder: &Path, sources: &[&str]) -> Queue {
         let mut queue = Queue::default();
-        let sources = sources.iter().map(PathBuf::from).collect();
+        let sources = sources.iter().map(|s| PathBuf::from(s).into()).collect();
         queue
             .add(sources, folder, &Config::general(), &Options::default())
             .unwrap();
@@ -494,7 +605,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut queue = Queue::default();
         let sources = (0..MAX_JOBS + 10)
-            .map(|n| PathBuf::from(format!("{n}.png")))
+            .map(|n| PathBuf::from(format!("{n}.png")).into())
             .collect();
         let added = queue.add(sources, dir.path(), &Config::general(), &Options::default());
         assert!(added.unwrap_err().to_string().contains("256"));
@@ -572,6 +683,8 @@ mod tests {
             config: Config::default(),
             options: Options::default(),
             status: Status::Running,
+            contents: None,
+            replaces: false,
         };
         item.restore(&root).unwrap();
         assert_eq!(item.source, root.join("input.png"));
@@ -594,7 +707,9 @@ mod tests {
         );
         app.show_welcome = false;
         let (receive, _previews) = app.capture_jobs();
-        let sources = vec!["first.png".into(), "second.png".into()];
+        let sources = ["first.png", "second.png"]
+            .map(|name| PathBuf::from(name).into())
+            .to_vec();
         let captured = app.config.clone();
         app.queue
             .add(sources, dir.path(), &captured, &Options::default())
@@ -646,7 +761,7 @@ mod tests {
                     config: captured.clone(),
                     options: Options::default(),
                 }),
-                sources: vec!["clip.png".into()],
+                sources: vec![PathBuf::from("clip.png").into()],
                 folder: dir.path().to_path_buf(),
             })
             .unwrap();

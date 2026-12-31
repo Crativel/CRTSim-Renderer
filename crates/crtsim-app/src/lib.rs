@@ -7,6 +7,7 @@ mod app_data;
 mod batch;
 mod boot;
 mod chrome;
+mod clipboard;
 mod closing;
 mod dialogs;
 mod events;
@@ -20,6 +21,8 @@ mod gallery_ui;
 mod incoming;
 mod interface;
 mod lane;
+mod light;
+mod live;
 mod look_link;
 mod lut_gallery;
 mod meter;
@@ -31,6 +34,7 @@ mod playback;
 mod preview;
 mod preview_ui;
 mod project;
+mod scene;
 mod screen;
 mod session;
 mod settings_ui;
@@ -42,12 +46,17 @@ mod theme;
 mod thumbnails;
 mod timeline;
 mod toolbar;
+mod tv;
 #[cfg(not(target_arch = "wasm32"))]
 mod updates;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch_folder;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
 #[cfg(target_arch = "wasm32")]
 mod web_encode;
+#[cfg(target_arch = "wasm32")]
+mod web_live;
 #[cfg(target_arch = "wasm32")]
 mod web_video;
 mod widgets;
@@ -84,6 +93,14 @@ struct App {
     ui_context: egui::Context,
     /// The video playing in the preview, if it is.
     playback: Option<playback::Playback>,
+    /// The live picture in the preview, if there is one: a live input, or a still the CRT runs
+    /// on over.
+    watching: Option<live::Watching>,
+    /// The live inputs this computer has.
+    #[cfg(not(target_arch = "wasm32"))]
+    live_inputs: live::Inputs,
+    /// The interface hidden and only the TV on screen, when it is.
+    tv: Option<tv::Tv>,
     video_options: crtsim_media::Options,
     animation_options: crtsim_media::AnimationOptions,
     /// The job the worker's work lane is doing, if any.
@@ -91,6 +108,8 @@ struct App {
     worker_thread: Option<std::thread::JoinHandle<()>>,
     store: Option<app_data::Store>,
     theme: theme::Theme,
+    /// The light through the window as the app opens or its theme changes.
+    strike: light::Strike,
     /// How much the interface moves, and the sounds it makes.
     interface: interface::Interface,
     /// Whether the interface is up. A browser plays no sound before the person's first click,
@@ -108,6 +127,9 @@ struct App {
     show_queue: bool,
     /// The batch export queue.
     queue: batch::Queue,
+    /// The folder whose new files are rendered as they are saved, if one is watched.
+    #[cfg(not(target_arch = "wasm32"))]
+    watched_folder: Option<watch_folder::WatchedFolder>,
     presets: gallery::PresetGallery,
     luts: lut_gallery::LutGallery,
     /// Whether FFmpeg is there for video work, and how to install it.
@@ -139,6 +161,8 @@ struct App {
     export_dialog: Option<export_ui::ExportDialog>,
     /// What the last video export was saved as, which the next one starts from.
     export_format: export_ui::ExportFormat,
+    /// How long a still's clip lasts, in seconds, as last exported.
+    still_seconds: f64,
     /// What the video export under way is to do with the subtitle tracks of the video open.
     export_subtitles: export_ui::SubtitleChoice,
     zoom: f32,
@@ -153,6 +177,9 @@ struct App {
     dialog_send: mpsc::Sender<dialogs::Answer>,
     dialog_receive: mpsc::Receiver<dialogs::Answer>,
     status: String,
+    /// Notices Ctrl+V, for a picture to paste.
+    #[cfg(not(target_arch = "wasm32"))]
+    paste_key: clipboard::PasteKey,
     /// What failed, and the file the last export saved, by topic: the status bar's notices.
     notices: notices::Notices,
     /// Whether the window was asked to close while an export ran, and what was chosen.
@@ -163,10 +190,15 @@ struct App {
     smoke: Option<Smoke>,
 }
 
+/// How far the scenery shows past the picture's controls at every edge.
+const SURROUND: f32 = 12.;
+
 /// With Ctrl, or Command on macOS: open a file, save the project, export a PNG.
 const SHORTCUT_OPEN: egui::Key = egui::Key::O;
 const SHORTCUT_SAVE: egui::Key = egui::Key::S;
 const SHORTCUT_EXPORT: egui::Key = egui::Key::E;
+/// Hides everything but the TV, and brings it back.
+const SHORTCUT_TV: egui::Key = egui::Key::F11;
 
 /// How `key` with Ctrl, or Command on macOS, is written on this computer, for a menu.
 fn shortcut(ctx: &egui::Context, key: egui::Key) -> String {
@@ -236,12 +268,12 @@ impl App {
             Some(Ok(None)) | None => theme::Theme::default(),
             Some(Err(e)) => {
                 storage_error = Some(format!(
-                    "Could not load the saved theme: {e:#}. Using Sky Diary."
+                    "Could not load the saved theme: {e:#}. Using {}.",
+                    theme::Theme::default().name()
                 ));
                 theme::Theme::default()
             }
         };
-        ctx.set_fonts(theme::fonts());
         theme.apply(ctx);
         let interface = match store.as_ref().map(app_data::Store::interface) {
             Some(Ok(interface)) => interface,
@@ -255,6 +287,10 @@ impl App {
             None => interface::Interface::default(),
         };
         interface.apply(ctx);
+        let mut strike = light::Strike::default();
+        if smoke.is_none() {
+            strike.now(ctx);
+        }
         let colors = match store.as_ref().map(app_data::Store::colors) {
             Some(Ok(colors)) => colors,
             Some(Err(e)) => {
@@ -283,12 +319,17 @@ impl App {
             session: Default::default(),
             ui_context: ctx.clone(),
             playback: None,
+            watching: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            live_inputs: Default::default(),
+            tv: None,
             video_options: crtsim_media::Options::default(),
             animation_options: Default::default(),
             lane: lane::Lane::new(jobs.work_lane()),
             worker_thread,
             store,
             theme,
+            strike,
             interface,
             booted: !(cfg!(target_arch = "wasm32") && interface.sounds.on),
             interface_saved: interface,
@@ -299,6 +340,8 @@ impl App {
             show_credits: false,
             show_queue: false,
             queue: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            watched_folder: None,
             presets,
             luts,
             ffmpeg: Default::default(),
@@ -319,6 +362,7 @@ impl App {
             comparison: 0.5,
             export_dialog: None,
             export_format: Default::default(),
+            still_seconds: 5.,
             export_subtitles: Default::default(),
             zoom: 1.,
             fit_preview: true,
@@ -330,6 +374,8 @@ impl App {
             dialog_send,
             dialog_receive,
             status: "Preparing preview…".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_key: Default::default(),
             notices: Default::default(),
             closing: Default::default(),
             #[cfg(target_arch = "wasm32")]
@@ -342,6 +388,8 @@ impl App {
         app.source.profiles = app.colors.profiles;
         // The screen switches on for the first picture, as a set does when the app starts.
         app.screen.new_media();
+        #[cfg(target_arch = "wasm32")]
+        app.follow_pastes();
         app.ffmpeg.start_check(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         app.check_for_updates_at_start(ctx);
@@ -401,6 +449,13 @@ impl App {
         sound::cue(&self.ui_context, sound::Sound::Preset);
         self.screen.flicker(&self.ui_context);
     }
+    fn show_title_screen(&mut self) {
+        let mut config = self.config.clone();
+        config.set_title_screen();
+        self.replace_config(config);
+        let opening = self.source.open_title_screen(0);
+        self.start_opening(opening, "Loading video frame…".into());
+    }
     fn show_test_card(&mut self) {
         self.source.test_card();
         self.source_changed();
@@ -438,10 +493,10 @@ impl App {
         };
         self.start(opening, status);
     }
-    /// Starts `job` on the work lane, saying `status`. Any other job stops the video playing
+    /// Starts `job` on the work lane, saying `status`. Any but a player stops the video playing
     /// first, which holds the lane until then.
     fn start(&mut self, job: Job, status: String) {
-        if !matches!(job, Job::Playback { .. }) {
+        if !matches!(job, Job::Playback { .. } | Job::Live { .. }) {
             self.stop_playback();
         }
         match self.lane.start(job) {
@@ -464,8 +519,9 @@ impl App {
         self.lane.stop();
         self.preview.stop();
     }
-    /// The image, or frame, on screen, exported as a PNG at full resolution.
-    fn export(&mut self, path: PathBuf) {
+    /// The image, or frame, on screen, exported as a PNG at full resolution; with `compare`,
+    /// the original on its left half.
+    fn export(&mut self, path: PathBuf, compare: bool) {
         self.stop_playback();
         if let Err(e) = self.config.validate_for(self.source.input().dimensions()) {
             self.notices.failed(Topic::Saving, format!("{e:#}"));
@@ -478,6 +534,7 @@ impl App {
         let export = worker::Export::Image {
             input: self.source.input().clone(),
             config: self.config.clone(),
+            compare,
         };
         self.start_export(export, path, status, Some("Queued for export"));
     }
@@ -540,7 +597,12 @@ impl App {
     }
     /// The keyboard shortcuts, with Ctrl or, on macOS, Command: Z undoes and Shift+Z redoes;
     /// O opens a file, S saves the project and E exports a PNG, when a file dialog could open.
+    /// F11 leaves only the TV on screen.
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, SHORTCUT_TV)) {
+            self.start_tv(ctx);
+            return;
+        }
         let pressed = |shift: egui::Modifiers, key: egui::Key| {
             ctx.input_mut(|i| {
                 [egui::Modifiers::CTRL, egui::Modifiers::COMMAND]
@@ -559,6 +621,7 @@ impl App {
         if !self.can_start_work() {
             return;
         }
+        self.clipboard_shortcuts(ctx);
         if pressed(egui::Modifiers::NONE, SHORTCUT_OPEN) {
             self.dialog(Dialog::File, ctx);
         } else if pressed(egui::Modifiers::NONE, SHORTCUT_SAVE) {
@@ -668,8 +731,21 @@ impl eframe::App for App {
             self.hear(ctx);
             return;
         }
-        self.video_export_window(ctx);
         self.tick_playback(ctx);
+        self.tick_watching(ctx);
+        if self.tv_on() {
+            self.autosave();
+            self.receive(ctx);
+            self.ask_before_closing(ctx);
+            self.tv_ui(ui);
+            self.tick_preview(ctx);
+            self.hear(ctx);
+            self.advance_smoke(ctx);
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.look_in_folder(ctx);
+        self.video_export_window(ctx);
         self.recovery_window(ctx);
         self.queue_window(ctx);
         self.dispatch_queue();
@@ -683,8 +759,11 @@ impl eframe::App for App {
         if self.can_start_work() {
             // A browser gives a dropped file's name and bytes; the desktop, its path.
             #[cfg(target_arch = "wasm32")]
-            if let Some(file) = ctx.input(|i| i.raw.dropped_files.first().cloned()) {
-                self.dropped(file);
+            {
+                let files = ctx.input(|i| i.raw.dropped_files.clone());
+                if !files.is_empty() {
+                    self.dropped(files);
+                }
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -700,22 +779,18 @@ impl eframe::App for App {
             }
         }
         // A modal file dialog freezes edits so its eventual result uses the displayed settings.
+        let look = self.theme.look();
+        let working = self.preview.rendering_settled() || self.lane.is_working();
+        let moment = scene::moment(ctx, look.scene, working);
         egui::Panel::top("toolbar").exact_size(42.).show(ui, |ui| {
-            let rect = ui.max_rect();
-            chrome::gradient(
-                ui.painter(),
-                rect,
-                ui.visuals().extreme_bg_color,
-                ui.visuals().panel_fill,
-            );
-            chrome::bevel(ui, rect);
+            chrome::toolbar(ui, look);
             ui.add_enabled_ui(!self.show_welcome, |ui| self.toolbar(ui, ctx));
         });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 chrome::status_light(
                     ui,
-                    self.preview.rendering_settled() || self.lane.is_working(),
+                    working,
                     self.notices.any_error() || self.preview.error.is_some(),
                 );
                 ui.label(&self.status);
@@ -749,21 +824,16 @@ impl eframe::App for App {
                 .min_size(280.)
         };
         settings.resizable(true).show(ui, |ui| {
+            look.scene.panel(ui, ui.max_rect().expand(8.), look);
             ui.add_enabled_ui(!self.modal_open(), |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| self.settings(ui));
             });
         });
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::NONE
-                    .fill(egui::Color32::from_rgb(16, 35, 55))
-                    .inner_margin(12.)
-                    .stroke(egui::Stroke::new(
-                        1.0_f32,
-                        egui::Color32::from_rgb(75, 117, 155),
-                    )),
-            )
+            .frame(egui::Frame::NONE.inner_margin(SURROUND))
             .show(ui, |ui| {
+                let around = ui.max_rect().expand(SURROUND);
+                look.scene.paint(ui, around, look, moment);
                 chrome::preview_style(ui);
                 ui.add_enabled_ui(!self.modal_open(), |ui| self.preview(ui));
             });
@@ -780,6 +850,17 @@ impl eframe::App for App {
         }
         #[cfg(not(target_arch = "wasm32"))]
         self.updates_window(ctx);
+        self.strike.paint(ctx, look.light.halo);
+        self.tick_preview(ctx);
+        self.save_interface(ctx);
+        self.hear(ctx);
+        self.advance_smoke(ctx);
+    }
+}
+
+impl App {
+    /// Asks for the preview due, once everything that could change it has drawn.
+    fn tick_preview(&mut self, ctx: &egui::Context) {
         let now = Instant::now();
         let pointer_down = ctx.input(|i| i.pointer.any_down());
         let may_preview = self.may_preview();
@@ -794,13 +875,8 @@ impl eframe::App for App {
         if self.preview.needs_frames(now) || self.lane.is_working() {
             ctx.request_repaint_after(Duration::from_millis(50));
         }
-        self.save_interface(ctx);
-        self.hear(ctx);
-        self.advance_smoke(ctx);
     }
-}
 
-impl App {
     /// Plays the sounds of the frame just drawn. A click, touch or key press lets a browser play
     /// them from then on.
     fn hear(&mut self, ctx: &egui::Context) {
@@ -857,7 +933,7 @@ mod tests {
         app.show_welcome = false;
         let (work, previews) = app.capture_jobs();
         let dir = tempfile::tempdir().unwrap();
-        app.export(dir.path().join("rendered.png"));
+        app.export(dir.path().join("rendered.png"), false);
         assert!(matches!(work.try_recv(), Ok(Job::Export { .. })));
         app.config.bloom = 0.;
         app.changed();
@@ -884,11 +960,11 @@ mod tests {
         app.events = received;
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("first.png");
-        app.export(first.clone());
+        app.export(first.clone(), false);
         events.send(Event::Exported(Ok(first.clone()))).unwrap();
         app.receive(&ctx);
         assert_eq!(app.notices.saved_file(), Some(first.as_path()));
-        app.export(dir.path().join("second.png"));
+        app.export(dir.path().join("second.png"), false);
         assert_eq!(app.notices.saved_file(), None);
     }
 
@@ -939,12 +1015,12 @@ mod tests {
         app.preview.quality = preview::Quality::new(preview::Choice::Fixed(Some(800)));
         let source = app.source.input().clone();
         let expected = app.config.clone();
-        app.export(dir.path().join("rendered.png"));
+        app.export(dir.path().join("rendered.png"), false);
         app.config.bloom = 0.;
         app.source.set_image(RgbaImage::new(1, 1));
         match receive.recv().unwrap() {
             Job::Export {
-                export: worker::Export::Image { input, config },
+                export: worker::Export::Image { input, config, .. },
                 cancel,
                 ..
             } => {

@@ -9,7 +9,7 @@ impl App {
             chrome::monitor(ui);
             // A phone's screen has room for the menus or the name, not both.
             if !chrome::narrow(ctx) {
-                ui.label(egui::RichText::new("CRTSim Renderer").strong().size(17.));
+                chrome::title(ui);
             }
             ui.separator();
             ui.add_enabled_ui(self.can_start_work(), |ui| {
@@ -24,6 +24,33 @@ impl App {
                         self.dialog(Dialog::File, ctx);
                         ui.close();
                     }
+                    if ui
+                        .add(
+                            egui::Button::new("Paste picture")
+                                .shortcut_text(shortcut(ctx, egui::Key::V)),
+                        )
+                        .on_hover_text("Open the picture in the clipboard, such as a screenshot")
+                        .clicked()
+                    {
+                        self.paste_picture(true);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Open image sequence…")
+                        .on_hover_text(if cfg!(target_arch = "wasm32") {
+                            "Numbered pictures, such as walk_0001.png on, as one video. Select \
+                             all of them."
+                        } else {
+                            "Numbered pictures, such as walk_0001.png on, as one video. Choose \
+                             any one of them."
+                        })
+                        .clicked()
+                    {
+                        self.dialog(Dialog::Sequence, ctx);
+                        ui.close();
+                    }
+                    self.live_menu(ui, ctx);
+                    ui.separator();
                     if ui.button("Test card").clicked() {
                         self.show_test_card();
                         ui.close();
@@ -37,6 +64,19 @@ impl App {
                         .clicked()
                     {
                         self.show_video_test_card(0);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Title screen")
+                        .on_hover_text(
+                            "Super Win the Game's title screen's static, over seven pictures \
+                             drawn for it: fifteen seconds each, warping out of the noise and \
+                             back into it. It turns the static on in these settings, which \
+                             Undo takes back.",
+                        )
+                        .clicked()
+                    {
+                        self.show_title_screen();
                         ui.close();
                     }
                     ui.separator();
@@ -76,15 +116,48 @@ impl App {
                     }
                 });
                 ui.menu_button("View", |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new("Just the TV").shortcut_text(ctx.format_shortcut(
+                                &egui::KeyboardShortcut::new(egui::Modifiers::NONE, SHORTCUT_TV),
+                            )),
+                        )
+                        .on_hover_text(
+                            "Hide everything but the picture, and fill the screen with it. Esc \
+                             comes back.",
+                        )
+                        .clicked()
+                    {
+                        self.start_tv(ctx);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Slideshow…")
+                        .on_hover_text(if cfg!(target_arch = "wasm32") {
+                            "Several pictures and clips in turn, with only the TV on screen."
+                        } else {
+                            "A folder's pictures and clips in turn, with only the TV on screen."
+                        })
+                        .clicked()
+                    {
+                        self.ask(dialogs::Request::Slideshow, ctx);
+                        ui.close();
+                    }
+                    ui.separator();
                     ui.label("Interface theme");
                     let mut selected = self.theme;
                     for theme in theme::Theme::ALL {
-                        ui.selectable_value(&mut selected, theme, theme.name())
-                            .on_hover_text(theme.description());
+                        ui.horizontal(|ui| {
+                            chrome::swatch(ui, theme.look());
+                            ui.selectable_value(&mut selected, theme, theme.name())
+                                .on_hover_text(theme.description());
+                        });
                     }
                     if selected != self.theme {
                         self.theme = selected;
                         self.theme.apply(ctx);
+                        self.interface.apply(ctx);
+                        self.strike.now(ctx);
                         if let Some(store) = &self.store {
                             if let Err(e) = store.set_theme(self.theme) {
                                 self.notices.failed(
@@ -132,6 +205,33 @@ impl App {
                         self.dialog(Dialog::Export, ctx);
                         ui.close();
                     }
+                    if ui
+                        .add(
+                            egui::Button::new("Copy picture")
+                                .shortcut_text(shortcut(ctx, egui::Key::C)),
+                        )
+                        .on_hover_text("The CRT's picture at export resolution, into the clipboard")
+                        .clicked()
+                    {
+                        self.copy_picture(false);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Copy before and after")
+                        .on_hover_text("The original on the left half, the CRT on the right")
+                        .clicked()
+                    {
+                        self.copy_picture(true);
+                        ui.close();
+                    }
+                    if ui
+                        .button("Before and after as PNG…")
+                        .on_hover_text("The original on the left half, the CRT on the right.")
+                        .clicked()
+                    {
+                        self.dialog(Dialog::ExportCompared, ctx);
+                        ui.close();
+                    }
                     ui.menu_button("PNG colour space", |ui| {
                         let mut space = self.colors.space.clone();
                         for (_, named) in Space::NAMED {
@@ -169,7 +269,12 @@ impl App {
                          embedded. Videos and animations are sRGB.",
                     );
                     if ui
-                        .add_enabled(self.source.timeline.is_some(), egui::Button::new("Video…"))
+                        .button("Video or animation…")
+                        .on_hover_text(
+                            "MP4, WebM, GIF, WebP and more, or a PNG for every frame. A still \
+                             picture becomes a clip of itself, for its static and artifacts to \
+                             move in, or for a sweep from the original to the CRT.",
+                        )
                         .clicked()
                     {
                         self.open_video_export(false);

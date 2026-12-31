@@ -11,18 +11,34 @@ glow of a bright picture fades over the frames after it, as a picture tube's did
 
 ## Installing it
 
-On Linux, a release's `obs-linux-x86_64` package holds the plugin built for OBS 30 and later:
-copy its `crtsim-renderer` folder into `~/.config/obs-studio/plugins`, or for OBS's Flatpak into
-`~/.var/app/com.obsproject.Studio/config/obs-studio/plugins`.
+Each release has the plugin built for OBS 30 and later. Close OBS, then copy from the ZIP:
 
-Elsewhere, or for another version of OBS, build it from `ports/obs` in the repository against
-OBS's development files, with the data folder the command line writes:
+| System | Package | Copy | Into |
+| --- | --- | --- | --- |
+| Windows | `obs-windows-x86_64` | the `crtsim-renderer` folder | `%ProgramData%\obs-studio\plugins` |
+| macOS, Apple silicon and Intel | `obs-macos-universal` | `crtsim-renderer.plugin` | `~/Library/Application Support/obs-studio/plugins` |
+| Linux | `obs-linux-x86_64` | the `crtsim-renderer` folder | `~/.config/obs-studio/plugins` |
+| Linux, OBS's Flatpak | `obs-linux-x86_64` | the `crtsim-renderer` folder | `~/.var/app/com.obsproject.Studio/config/obs-studio/plugins` |
+
+Make the `plugins` folder if it is not there. The macOS plugin is not signed with an Apple
+Developer ID, so macOS holds a downloaded one back until told otherwise, once it is copied:
+
+```sh
+xattr -dr com.apple.quarantine ~/Library/Application\ Support/obs-studio/plugins/crtsim-renderer.plugin
+```
+
+For another version of OBS, build it from `ports/obs` in the repository, with the data folder the
+command line writes. On Linux it builds against OBS's development files:
 
 ```sh
 crtsim obs-plugin-data --output-dir data
 cmake -S ports/obs -B build -DCRTSIM_DATA_DIR=data
 cmake --build build && cmake --install build --prefix ~/.config/obs-studio/plugins
 ```
+
+On Windows and macOS it needs only the headers in OBS's source, which
+`-DCRTSIM_LIBOBS_SOURCE=obs-studio/libobs` points to in place of the development files; see
+`CMakeLists.txt`.
 
 ## Using it
 

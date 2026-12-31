@@ -11,6 +11,12 @@ It is not an official product or an exact reconstruction of a commercial game's 
 - PNG/JPEG/WebP/BMP/GIF input and PNG export; an original test card when input is omitted.
 - Animated GIF and WebP open as animations, decoded without FFmpeg; videos, GIFs and animated WebPs export to MP4, MKV, WebM, GIF, animated WebP or animated PNG.
 - Lossless outputs: animated PNG, written without FFmpeg in the web app, and **Lossless** MKV video in FFV1, both keeping every pixel of the CRT exactly.
+- **Live input**: a camera, a screen or a window through the CRT as it happens, with every edit on the next frame.
+- **Just the TV** (F11): only the picture, filling the screen, over a still, a clip, a live input or a slideshow.
+- Super Win the Game's title screen: its static, coming and going over seven original pictures, in the app, the CLI and every shader port.
+- The game's transitions, its door wipe and its title fade, to open and close a clip with; and a divider that sweeps from the original to the CRT.
+- Numbered pictures opened as a video, and a video written as numbered PNGs.
+- Screenshots pasted in and the CRT's picture copied out; a watched folder, whose files are rendered as they are saved.
 - **File → Video test card** opens ten seconds of original side-scrolling pixel-art gameplay at 256x224 and 60 frames per second, drawn by the app, to see a look on moving pixels before exporting it. It opens and plays without a file or FFmpeg, and exports like an opened animation.
 - The original curved screen, ray-traced as the sphere its mesh was cut from, with the same UVs and normals, and the mesh's own outline and edge shading baked across its UVs; the original bezel, baked from its mesh with its colors, normals, UVs and reflection weights and traced the same way, so both draw in one full-screen pass.
 - Composite artifacts, horizontal ringing, separate RGB persistence, shadow mask, lighting, edge reflections and bloom.
@@ -54,12 +60,19 @@ The desktop also saves a recoverable session every two seconds and on exit. **Pr
 projects and lists the ten most recent projects. Recovery restores edits and leaves the export queue paused.
 See the [v0.2 workflow guide](docs/WORKFLOW.md) for playback, framing, LUTs, projects and batch exports.
 
-The desktop includes five interface themes: **CRT Dark**, **Paper Light**, **Luna Blue**, **Classic Platinum**
-and **Sky Diary**. The two classic desktop palettes are operating-system-inspired rather than pixel-perfect replicas.
-Sky Diary uses a blue/pink window aesthetic.
-Themes change the application chrome only: render presets, previews and exported pixels are unaffected.
-Each theme draws sliders as meters of its own kind, from glowing LEDs to a pink pill with a star. **Effects**, first in the
-settings panel, chooses how much the interface moves, from the preview switching on like a set to nothing moving at all.
+The interface has seven themes, each with its own scenery behind the picture, lettering, section plates and meters:
+
+- **Wired**, the default: power lines humming at dusk, stained violet shadows and light that burns through them.
+- **Backlit Cel**: a painted night by the sea with pink and gold shone through the cel, moon, water and all.
+- **Sky Diary**: airy blue windows, pink highlights and painted clouds.
+- **Paper Light**: an animator's layout sheet, in pencil blue and correction red.
+- **CRT Dark**: a waveform monitor tracing colour bars in phosphor green.
+- **Luna Blue** and **Classic Platinum**: two desktops of around 2000, inspired by the originals rather than copied.
+
+They share one idea, from the backlit shots of 1990s cel animation: what is on is light shone through the picture, a white
+core in a coloured halo, and what is off is flat paint. Themes change the application chrome only: render presets,
+previews and exported pixels are unaffected, and nothing is drawn over the picture. **Effects**, first in the settings
+panel, chooses how much moves, from the scenery and the preview switching on like a set to nothing moving at all.
 The controls make short sounds, which the app makes itself; **Sounds** beside it turns them off, and **View → Interface sounds**
 sets their volume and which play.
 
@@ -193,8 +206,9 @@ browser, so the codecs are the browser's), previews and plays them, and saves PN
 formats offered are those it can write), GIF, animated WebP and animated PNG exports and presets as downloads;
 its settings, presets and session stay in the browser. Its MP4 and WebM exports embed the
 preset as the desktop's do, and **Import preset from Image/Video…** reads one back from a PNG,
-MP4 or WebM, made by either app. Projects and batch export are
-desktop-only for now (see [the web plan](docs/WEB_PLAN.md)). On a phone, or any screen under 640
+MP4 or WebM, made by either app. A project saves as a download that holds its media, and opens in either app. The batch
+queue downloads each file as it finishes, and lasts as long as the page is open. A camera or a shared screen or window
+can be watched live. On a phone, or any screen under 640
 points wide, the settings sit below the picture.
 
 ```sh
@@ -222,9 +236,9 @@ The glass and its bezel draw as the app draws them, from the same baked bezel.
   presets for the shipped looks; **Export → ReShade effect…**, or `crtsim export-reshade`, writes
   any look as one. See [`ports/reshade`](ports/reshade).
 - **OBS Studio**, as a filter on any source, keeping the glow between frames. Each release has
-  an `-obs-linux-x86_64.zip` of the plugin built for Linux; elsewhere it builds from
-  [`ports/obs`](ports/obs). **Export → OBS filter…**, or `crtsim export-obs`, writes any look for
-  it.
+  the plugin built for Windows, macOS and Linux, as `-obs-windows-x86_64.zip`,
+  `-obs-macos-universal.zip` and `-obs-linux-x86_64.zip`. **Export → OBS filter…**, or
+  `crtsim export-obs`, writes any look for it. See [`ports/obs`](ports/obs).
 - **Godot 4**, as a compositor effect over a camera's picture, 2D games included, keeping the
   glow between frames. It is in the Godot Asset Library, and each release has a `-godot.zip` of the
   add-on with the shipped looks; **Export → Godot effect…**, or `crtsim export-godot`, writes the add-on
@@ -303,9 +317,10 @@ Nothing is downloaded automatically.
    **Subtitles**, shown for a video that has subtitle tracks, draws one of them into the picture so the CRT filters it with everything else, in the preview and in exports. **Export frame** saves the displayed source frame as a full-resolution, settled CRT PNG.
    When a valid container frame count exists it is used immediately. Other files require one decoded-frame count on open. Exact seeks decode by ordinal from the start and can take time on long videos; loading/seeking is cancellable.
 3. Choose output resolution and video timing: source-rate stable artifacts (default), 60 Hz alternating artifacts, or persistence off.
-4. Choose **Export → Video…**. A separate window explains MP4/H.264, MKV/H.264 and WebM/VP9, with quality/audio controls and optional advanced encoding settings,
+4. Choose **Export → Video or animation…**. A separate window explains MP4/H.264, MKV/H.264 and WebM/VP9, with quality/audio controls and optional advanced encoding settings,
    and offers GIF, animated WebP and animated PNG with their own size, frame-rate and length settings and a file-size estimate.
-   For MKV, **Picture quality → Lossless** writes FFV1 that keeps every pixel exactly. Then choose the destination.
+   For MKV, **Picture quality → Lossless** writes FFV1 that keeps every pixel exactly. **PNG sequence** writes a numbered PNG for every frame.
+   The clip can open and close with the game's door wipe or title fade, and sweep from the original to the CRT. Then choose the destination.
 
 The compact toolbar groups media/projects under **File**, gallery/imports under **Presets**, themes and interface sounds under **View**, rendering under **Export**, and credits and the update check under **Help**. Video previews are silent; audio is retained in exports unless explicitly muted.
 

@@ -194,14 +194,27 @@ load or a project being restored leaves the settings half applied.
 acknowledged, the theme, the interface's effects and sounds, tool window placement, personal presets, recent projects and the
 session (`crates/crtsim-app/src/app_data.rs`). Only that module knows the files in it.
 
+**Interface theme**: a **look** for the interface (`theme.rs`'s `Look`, not a look of the CRT): its
+palette, light, lettering, the skin of its meters, the **plate** its sections are and the scene
+behind the picture. It never reaches the picture.
+
+**Scene**: what a theme paints around the picture, such as Wired's power lines
+(`crates/crtsim-app/src/scene.rs`). It moves at 12 frames a second, animation's "on twos", with
+Full effects only, and rests once nothing has happened for a while.
+
+**Transmitted light**: how the interface draws what is on: a white core in a coloured halo, added to
+what is under it as light shone through a cel is, with a **flare** on the brightest
+(`crates/crtsim-app/src/light.rs`). What is off is flat paint. A **strike** is the flash of it as
+the app starts or its theme changes.
+
 **Meter**: a slider drawn as a recessed well of cells that light up to its value, with a mark at
-its default, in the theme's **skin** (LED, flat, glossy, striped or pill;
+its default, in the theme's **skin** (filament, backlit, LED, flat, glossy, striped or pill;
 `crates/crtsim-app/src/meter.rs`). egui's own slider still takes the pointer, the keys, the
 number box and screen readers; the meter is drawn over its rail.
 
 **Interface effects**: how much the interface moves: Full, Reduced or Off
 (`crates/crtsim-app/src/interface.rs`). Meters ease and switches slide unless Off; only Full
-switches the preview's **screen** on for new media and flickers it with static when the channel
+moves the **scene**, switches the preview's **screen** on for new media and flickers it with static when the channel
 or the preset changes (`crates/crtsim-app/src/screen.rs`), drawn over the picture on screen and
 never into an export. Chosen first in the settings panel; Full until a person chooses otherwise.
 
@@ -240,6 +253,26 @@ extension hands a sprite's animation to the command line this way (`extensions/a
 [the service](docs/SERVICE.md)). A request's picture, animation or video becomes a **job**,
 known by 128 random bits, which waits in a queue of bounded length for the one worker that owns
 the GPU, renders within a time limit, and leaves its result for a while.
+
+**Live input**: a camera, a screen or a window shown through the CRT as it happens, as a host
+sequence (`crates/crtsim-app/src/live.rs`, captured by `crates/crtsim-media/src/live.rs` or the
+browser). Only its newest frame is kept, so a slow renderer skips frames rather than fall behind.
+_Avoid_: live preview, which is of edits.
+
+**Just the TV**: the picture alone, filling the screen (`crates/crtsim-app/src/tv.rs`), over a still,
+a clip, a live input or a **slideshow** of a folder's.
+
+**Watched folder**: a folder whose files are rendered as they are saved into it, each a batch job
+(`crates/crtsim-app/src/watch_folder.rs`), or by `crtsim watch`.
+
+**Image sequence**: numbered pictures that are one video, called by their pattern, such as
+`walk_%04d.png` (`crates/crtsim-media/src/sequence.rs`).
+
+**Transition**: how an exported clip opens or closes: a cut, the game's door, wiped under the CRT,
+or its title's fade, over it (`crates/crtsim-media/src/effects.rs`).
+
+**Title-screen static**: the static of Super Win the Game's title screen, lined noise over a picture
+warped as it comes and goes, as opposed to that of switching channels.
 
 **Web app**: the whole app, with editing, the galleries, playback and exports, running in a
 browser from the author's Neocities site. It is not a cut-down demo: what the desktop app does

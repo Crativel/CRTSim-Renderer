@@ -8,7 +8,7 @@
 use crate::{
     export::{Encoding, Frames, Step, Work},
     tools::require_encoder,
-    AnimationFormat, Rate, Timing, Tool, Video,
+    AnimationFormat, ClipEffects, Rate, Timing, Tool, Video,
 };
 use anyhow::{ensure, Result};
 use crtsim_core::config::Config;
@@ -52,6 +52,8 @@ pub struct AnimationOptions {
     /// WebP only: keeps every pixel exactly, including the mask's colors, which lossy WebP
     /// blurs by storing color at half resolution.
     pub lossless: bool,
+    /// How it opens and closes, and whether the original shows beside the CRT.
+    pub effects: ClipEffects,
 }
 
 impl Default for AnimationOptions {
@@ -65,6 +67,7 @@ impl Default for AnimationOptions {
             dither: Dither::default(),
             quality: 75,
             lossless: false,
+            effects: ClipEffects::default(),
         }
     }
 }
@@ -253,6 +256,7 @@ impl Encoding for AnimationPlan<'_> {
             rate: &self.rate,
             start: self.options.start,
             limit: self.options.max_seconds,
+            effects: &self.options.effects,
         }
     }
 
