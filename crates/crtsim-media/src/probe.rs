@@ -34,7 +34,7 @@ pub struct Video {
 }
 
 /// A file's bytes, shared rather than copied.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Contents(pub Arc<[u8]>);
 
 impl AsRef<[u8]> for Contents {

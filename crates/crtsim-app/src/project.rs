@@ -3,12 +3,9 @@
 use crate::{batch, files};
 use anyhow::{ensure, Result};
 use crtsim_core::config::Config;
-use crtsim_media::Options;
+use crtsim_media::{Contents, Options};
 use serde::{Deserialize, Serialize};
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub const EXTENSION: &str = "crtsim";
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
@@ -22,6 +19,13 @@ pub struct Project {
     #[serde(default, skip_serializing_if = "BuiltIn::is_test_card")]
     pub(crate) built_in: BuiltIn,
     pub(crate) frame: u64,
+    /// The rate an image sequence plays at, in frames per second, when it is the source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sequence_fps: Option<f64>,
+    /// The source's own files, when it has no path to open again by: one a browser handed
+    /// over, or a pasted picture. Several are an image sequence's frames.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) embedded: Vec<Embedded>,
     pub(crate) config: Config,
     pub(crate) options: Options,
     pub(crate) queue: Vec<batch::Item>,
@@ -36,6 +40,39 @@ pub enum BuiltIn {
     #[default]
     TestCard,
     VideoTestCard,
+    /// The seven pictures the title screen's static crosses between.
+    TitleScreen,
+}
+
+/// The most a source's own files may come to for a project to hold them.
+pub const EMBED_BYTES: usize = 40 * 1024 * 1024;
+/// The same for the session, which is saved again whenever something changes.
+pub const EMBED_BYTES_IN_SESSION: usize = 8 * 1024 * 1024;
+
+/// A file a project carries, by its name and contents.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Embedded {
+    pub name: String,
+    #[serde(with = "as_base64")]
+    pub contents: Contents,
+}
+
+/// A file's contents written as base64, as a look's link is, since JSON holds only text.
+mod as_base64 {
+    use super::Contents;
+    use crate::look_link::{base64_url, from_base64_url};
+    use serde::{de::Error as _, Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(contents: &Contents, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&base64_url(contents.as_ref()))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Contents, D::Error> {
+        let text = <std::borrow::Cow<'de, str>>::deserialize(from)?;
+        let bytes = from_base64_url(&text).map_err(D::Error::custom)?;
+        Ok(Contents(bytes.into()))
+    }
 }
 
 impl BuiltIn {
@@ -66,6 +103,10 @@ pub fn parse(bytes: &[u8], root: &Path) -> Result<Project> {
     p.config.validate()?;
     p.options.validate()?;
     ensure!(
+        p.sequence_fps.is_none_or(|fps| (0.1..=240.).contains(&fps)),
+        "An image sequence plays at 0.1 to 240 frames per second"
+    );
+    ensure!(
         p.queue.len() <= batch::MAX_JOBS,
         "Queue exceeds {} jobs",
         batch::MAX_JOBS
@@ -82,7 +123,7 @@ pub fn parse(bytes: &[u8], root: &Path) -> Result<Project> {
 /// Saves `project` to `path`, replacing it only once the whole file is written.
 pub fn save(path: &Path, project: &Project) -> Result<()> {
     let bytes = to_bytes(project)?;
-    files::save_atomic(path, |f| Ok(f.write_all(&bytes)?))
+    files::deliver(path, &bytes, "application/json")
 }
 
 /// `project` as its file's contents.
@@ -109,6 +150,8 @@ mod tests {
             source: Some("input.png".into()),
             built_in: BuiltIn::TestCard,
             frame: 7,
+            sequence_fps: None,
+            embedded: vec![],
             config: c.clone(),
             options: Options::default(),
             queue: vec![batch::Item {
@@ -117,6 +160,8 @@ mod tests {
                 config: c,
                 options: Options::default(),
                 status: batch::Status::Running,
+                contents: None,
+                replaces: false,
             }],
         };
         save(&path, &p).unwrap();
@@ -143,6 +188,8 @@ mod tests {
             source: None,
             built_in,
             frame: 150,
+            sequence_fps: None,
+            embedded: vec![],
             config: Config::general(),
             options: Options::default(),
             queue: vec![],
@@ -158,5 +205,31 @@ mod tests {
         for (bytes, built_in) in [(card, BuiltIn::TestCard), (clip, BuiltIn::VideoTestCard)] {
             assert_eq!(parse(&bytes, Path::new(".")).unwrap(), project(built_in));
         }
+    }
+
+    #[test]
+    fn a_project_carries_a_source_that_has_no_path_and_says_nothing_of_it_otherwise() {
+        let mut project = Project {
+            version: 1,
+            source: None,
+            built_in: BuiltIn::TestCard,
+            frame: 0,
+            sequence_fps: None,
+            embedded: vec![],
+            config: Config::general(),
+            options: Options::default(),
+            queue: vec![],
+        };
+        let plain = String::from_utf8(to_bytes(&project).unwrap()).unwrap();
+        assert!(!plain.contains("embedded") && !plain.contains("sequence_fps"));
+        project.embedded = vec![Embedded {
+            name: "pasted.png".into(),
+            contents: Contents(vec![0, 159, 146, 150].into()),
+        }];
+        project.sequence_fps = Some(12.);
+        let bytes = to_bytes(&project).unwrap();
+        assert_eq!(parse(&bytes, Path::new(".")).unwrap(), project);
+        project.sequence_fps = Some(0.);
+        assert!(parse(&to_bytes(&project).unwrap(), Path::new(".")).is_err());
     }
 }

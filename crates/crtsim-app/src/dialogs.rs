@@ -14,11 +14,15 @@ pub(crate) enum Dialog {
     SaveProject,
     Lut,
     File,
+    /// Any one of an image sequence's frames; in a browser, all of them.
+    Sequence,
     ExportVideo,
     ImportPreset,
     LoadPreset,
     SavePreset,
     Export,
+    /// The original beside the CRT, in one PNG.
+    ExportCompared,
     /// A look as a preset of a shader port.
     Port(Host),
     ContactSheet,
@@ -34,8 +38,13 @@ pub(crate) enum Request {
     /// exports go to. The jobs keep these settings, the ones on screen when it was asked.
     Batch {
         settings: Box<batch::Settings>,
-        sources: Option<Vec<PathBuf>>,
+        sources: Option<Vec<batch::File>>,
     },
+    /// A folder whose pictures and clips are shown in turn; in a browser, the files.
+    Slideshow,
+    /// A folder to render new files from.
+    #[cfg(not(target_arch = "wasm32"))]
+    WatchFolder,
 }
 
 /// What a dialog answered.
@@ -44,18 +53,34 @@ pub(crate) enum Answer {
     File(Dialog, PathBuf),
     Batch {
         settings: Box<batch::Settings>,
-        sources: Vec<PathBuf>,
+        sources: Vec<batch::File>,
         folder: PathBuf,
     },
+    /// The files of a slideshow, in order.
+    Slideshow(Vec<batch::File>),
+    #[cfg(not(target_arch = "wasm32"))]
+    WatchFolder(PathBuf),
     /// The dialog closed without answering, as when it fails to open.
     Failed,
-    /// A file a browser handed over: its name and contents, never a path.
+    /// Files a browser handed over: their names and contents, never a path.
     #[cfg(target_arch = "wasm32")]
     Picked {
         kind: Dialog,
-        name: String,
-        bytes: Vec<u8>,
+        files: Vec<project::Embedded>,
     },
+    /// The browser gave this page a camera or a screen, called so; none if the person
+    /// declined.
+    #[cfg(target_arch = "wasm32")]
+    Live(anyhow::Result<Option<String>>),
+    /// Files dropped on a browser page.
+    #[cfg(target_arch = "wasm32")]
+    Dropped(Vec<project::Embedded>),
+    /// The clipboard, asked for from the menu, holds no picture.
+    #[cfg(target_arch = "wasm32")]
+    NothingPasted,
+    /// The browser would not read the clipboard, and why.
+    #[cfg(target_arch = "wasm32")]
+    PasteFailed(String),
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,18 +103,37 @@ impl Request {
                 };
                 path.map_or(Answer::Cancelled, |path| Answer::File(kind, path))
             }
+            Self::Slideshow => {
+                let folder = rfd::FileDialog::new().set_title("Folder to show");
+                match folder.pick_folder() {
+                    Some(folder) => Answer::Slideshow(
+                        files::media_in(&folder)
+                            .into_iter()
+                            .map(batch::File::from)
+                            .collect(),
+                    ),
+                    None => Answer::Cancelled,
+                }
+            }
+            Self::WatchFolder => {
+                let folder = rfd::FileDialog::new().set_title("Folder to watch");
+                folder
+                    .pick_folder()
+                    .map_or(Answer::Cancelled, Answer::WatchFolder)
+            }
             Self::Batch { settings, sources } => {
                 let Some(sources) = sources.or_else(|| {
                     rfd::FileDialog::new()
                         .add_filter("Images and videos", &files::media_extensions())
                         .pick_files()
+                        .map(|paths| paths.into_iter().map(batch::File::from).collect())
                 }) else {
                     return Answer::Cancelled;
                 };
                 // The destination is asked for only once there are files to send to it, and
                 // starts where the first of them is.
                 let mut folder = rfd::FileDialog::new();
-                if let Some(beside) = sources[0].parent() {
+                if let Some(beside) = sources[0].path.parent() {
                     folder = folder.set_directory(beside);
                 }
                 match folder.set_title("Batch export destination").pick_folder() {
@@ -120,6 +164,11 @@ impl Dialog {
             Self::SaveProject => ("CRT project", vec![project::EXTENSION], Some("project")),
             Self::Lut => ("3D color LUT", vec!["cube"], None),
             Self::File => ("Images and videos", files::media_extensions(), None),
+            Self::Sequence => (
+                "Numbered pictures",
+                crtsim_core::input::IMAGE_EXTENSIONS.to_vec(),
+                None,
+            ),
             Self::ExportVideo => (export.filter(), vec![export.extension()], Some("rendered")),
             Self::ImportPreset => (
                 "Rendered image/video",
@@ -129,6 +178,7 @@ impl Dialog {
             Self::LoadPreset => ("CRT preset", vec!["json"], None),
             Self::SavePreset => ("CRT preset", vec!["json"], Some("my-crt")),
             Self::Export => ("PNG image", vec!["png"], Some("rendered")),
+            Self::ExportCompared => ("PNG image", vec!["png"], Some("before-and-after")),
             Self::Port(host) => {
                 return Chooser {
                     filter: host.port_name(),
@@ -202,11 +252,34 @@ impl App {
                     sources,
                     folder,
                 } => self.add_batch_jobs(&settings, sources, &folder),
+                #[cfg(not(target_arch = "wasm32"))]
+                Answer::WatchFolder(folder) => self.watch_folder(&folder),
+                Answer::Slideshow(files) => self.start_slideshow(files, &self.ui_context.clone()),
                 Answer::Failed => self
                     .notices
                     .failed(Topic::Opening, "File chooser closed unexpectedly"),
                 #[cfg(target_arch = "wasm32")]
-                Answer::Picked { kind, name, bytes } => self.picked(kind, name, bytes),
+                Answer::Picked { kind, files } => self.picked(kind, files),
+                #[cfg(target_arch = "wasm32")]
+                Answer::Live(Ok(Some(name))) => {
+                    self.watch(worker::live::Input::Page, Some(name));
+                }
+                #[cfg(target_arch = "wasm32")]
+                Answer::Live(Ok(None)) => self.status = "Nothing was shared".into(),
+                #[cfg(target_arch = "wasm32")]
+                Answer::Live(Err(e)) => {
+                    self.notices.failed(Topic::Opening, format!("{e:#}"));
+                }
+                #[cfg(target_arch = "wasm32")]
+                Answer::Dropped(files) => self.dropped_files(files),
+                #[cfg(target_arch = "wasm32")]
+                Answer::NothingPasted => {
+                    self.status = "There is no picture in the clipboard".into();
+                }
+                #[cfg(target_arch = "wasm32")]
+                Answer::PasteFailed(e) => self
+                    .notices
+                    .failed(Topic::Opening, format!("Cannot paste: {e}")),
             }
         }
     }
@@ -217,6 +290,16 @@ impl App {
             Dialog::SaveProject => self.save_project_file(path),
             Dialog::Lut => self.bring_file(incoming::Purpose::Lut, incoming::File::Path(path)),
             Dialog::File => self.load(path),
+            Dialog::Sequence => match crtsim_media::Pattern::of_frame(&path) {
+                Some(pattern) => self.load(pattern.path()),
+                None => self.notices.failed(
+                    Topic::Opening,
+                    format!(
+                        "{} has no number in its name, which an image sequence's frames have",
+                        file_name(&path)
+                    ),
+                ),
+            },
             Dialog::ExportVideo => self.export_video(path),
             Dialog::ImportPreset => {
                 let job = Job::ImportPreset {
@@ -244,7 +327,8 @@ impl App {
                         .failed(Topic::Saving, format!("Cannot save preset: {e:#}")),
                 }
             }
-            Dialog::Export => self.export(path),
+            Dialog::Export => self.export(path, false),
+            Dialog::ExportCompared => self.export(path, true),
             Dialog::ContactSheet => self.export_contact_sheet(path),
             Dialog::ColorProfile => self.choose_png_profile(&incoming::File::Path(path)),
             Dialog::Port(host) => match files::save_port(&path, host, &self.config) {
@@ -275,8 +359,12 @@ impl App {
             );
             return;
         }
-        let Some(video) = self.source.timeline.as_ref().map(|t| t.video.clone()) else {
-            return;
+        let video = match self.export_source(self.still_seconds) {
+            Ok(video) => video,
+            Err(e) => {
+                self.notices.failed(Topic::Saving, format!("{e:#}"));
+                return;
+            }
         };
         let config = self.config.clone();
         // The subtitle drawn into the picture is the video's to draw as it is decoded.
@@ -301,6 +389,14 @@ impl App {
                 },
                 format!("Exporting {}…", animation.name()),
             ),
+            ExportFormat::Sequence => (
+                Export::Sequence {
+                    video,
+                    options: self.video_options.clone(),
+                    config,
+                },
+                "Exporting a PNG for every frame…".into(),
+            ),
         };
         self.start_export(export, path, status, Some("Queued for video export"));
     }
@@ -318,34 +414,59 @@ impl App {
     /// answer is applied to the settings that were on screen.
     pub(crate) fn ask(&mut self, request: Request, ctx: &egui::Context) {
         self.stop_playback();
-        let kind = match request {
-            Request::File(kind) => kind,
-            Request::Batch { .. } => return self.not_yet("Batch export"),
-        };
-        let chooser = kind.chooser(self.export_format);
-        match kind {
-            Dialog::OpenProject | Dialog::SaveProject => return self.not_yet("Projects"),
-            _ => {}
-        }
-        if let Some(name) = &chooser.save_as {
-            let file = format!("{name}.{}", chooser.extensions[0]);
-            return self.chosen(kind, PathBuf::from(file));
-        }
-        // The videos a browser opens are those its container reader knows.
-        let extensions = match kind {
-            Dialog::File => [crtsim_core::input::IMAGE_EXTENSIONS, WEB_VIDEO_EXTENSIONS].concat(),
-            Dialog::ImportPreset => {
-                [crtsim_core::input::IMAGE_EXTENSIONS, WEB_VIDEO_EXTENSIONS].concat()
+        let images = crtsim_core::input::IMAGE_EXTENSIONS;
+        // A batch keeps the settings on screen when its files were asked for, and its exports
+        // go wherever the browser's downloads do.
+        let mut slideshow = false;
+        let (kind, extensions, batch) = match request {
+            Request::File(kind) => {
+                let chooser = kind.chooser(self.export_format);
+                if let Some(name) = &chooser.save_as {
+                    let file = format!("{name}.{}", chooser.extensions[0]);
+                    return self.chosen(kind, PathBuf::from(file));
+                }
+                // The videos a browser opens are those its container reader knows.
+                let extensions = match kind {
+                    Dialog::File | Dialog::ImportPreset => [images, WEB_VIDEO_EXTENSIONS].concat(),
+                    _ => chooser.extensions,
+                };
+                (kind, extensions, None)
             }
-            _ => chooser.extensions,
+            Request::Batch {
+                settings,
+                sources: Some(sources),
+            } => return self.add_batch_jobs(&settings, sources, Path::new("")),
+            Request::Batch {
+                settings,
+                sources: None,
+            } => (
+                Dialog::File,
+                [images, WEB_VIDEO_EXTENSIONS].concat(),
+                Some(settings),
+            ),
+            Request::Slideshow => {
+                slideshow = true;
+                (Dialog::File, [images, WEB_VIDEO_EXTENSIONS].concat(), None)
+            }
         };
         self.dialog_open = true;
+        let many = batch.is_some() || slideshow || matches!(kind, Dialog::Sequence);
         let send = self.dialog_send.clone();
         let ctx = ctx.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = match crate::web::pick(&extensions).await {
-                Ok(Some((name, bytes))) => Answer::Picked { kind, name, bytes },
-                Ok(None) => Answer::Cancelled,
+            let answer = match crate::web::pick(&extensions, many).await {
+                Ok(files) if files.is_empty() => Answer::Cancelled,
+                Ok(files) if slideshow => {
+                    Answer::Slideshow(files.into_iter().map(handed).collect())
+                }
+                Ok(files) => match batch {
+                    Some(settings) => Answer::Batch {
+                        settings,
+                        sources: files.into_iter().map(handed).collect(),
+                        folder: PathBuf::new(),
+                    },
+                    None => Answer::Picked { kind, files },
+                },
                 Err(e) => {
                     web_sys::console::error_1(&format!("{e:#}").into());
                     Answer::Failed
@@ -356,34 +477,75 @@ impl App {
         });
     }
 
-    /// A file dropped on the page, read as the picker would have given it.
-    pub(crate) fn dropped(&mut self, file: Arc<dyn egui::DroppedFile + Send + Sync>) {
+    /// Files dropped on the page, read as the picker would have given them.
+    pub(crate) fn dropped(&mut self, files: Vec<Arc<dyn egui::DroppedFile + Send + Sync>>) {
         let send = self.dialog_send.clone();
         let ctx = self.ui_context.clone();
         self.dialog_open = true;
         wasm_bindgen_futures::spawn_local(async move {
-            let answer = match file.bytes_async().await {
-                Ok(bytes) => Answer::Picked {
-                    kind: Dialog::File,
-                    name: file.path().to_string_lossy().into_owned(),
-                    bytes,
-                },
-                Err(_) => Answer::Failed,
+            let mut read = vec![];
+            for file in files {
+                if let Ok(bytes) = file.bytes_async().await {
+                    read.push(project::Embedded {
+                        name: file.path().to_string_lossy().into_owned(),
+                        contents: crtsim_media::Contents(bytes.into()),
+                    });
+                }
+            }
+            let answer = if read.is_empty() {
+                Answer::Failed
+            } else {
+                Answer::Dropped(read)
             };
             let _ = send.send(answer);
             ctx.request_repaint();
         });
     }
 
-    /// Applies a file the browser handed over.
-    fn picked(&mut self, kind: Dialog, name: String, bytes: Vec<u8>) {
-        match kind {
-            Dialog::File => {
-                // Videos and animations open with their frames; the worker tells them apart.
-                let status = format!("Loading {name}…");
-                let opening = self.source.open_bytes(name, bytes);
-                self.start_opening(opening, status);
+    /// Dropped files have been read: one opens, and several images and videos become batch
+    /// jobs, as on the desktop.
+    fn dropped_files(&mut self, files: Vec<project::Embedded>) {
+        let paths = files.iter().map(|file| file.name.clone().into()).collect();
+        let named = |path: &Path| {
+            files
+                .iter()
+                .find(|file| Path::new(&file.name) == path)
+                .cloned()
+        };
+        match batch::Dropped::of(paths) {
+            batch::Dropped::Nothing => {}
+            batch::Dropped::Open(path) => {
+                if let Some(file) = named(&path) {
+                    let project = path
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(project::EXTENSION));
+                    let kind = if project {
+                        Dialog::OpenProject
+                    } else {
+                        Dialog::File
+                    };
+                    self.picked(kind, vec![file]);
+                }
             }
+            batch::Dropped::Batch(paths) => {
+                let sources = paths.iter().filter_map(|path| named(path)).map(handed);
+                self.pick_batch_files(Some(sources.collect()), &self.ui_context.clone());
+            }
+        }
+    }
+
+    /// Applies files the browser handed over.
+    fn picked(&mut self, kind: Dialog, mut files: Vec<project::Embedded>) {
+        if matches!(kind, Dialog::File | Dialog::Sequence) {
+            // Videos and animations open with their frames; the worker tells them apart.
+            return self.open_handed(files);
+        }
+        let Some(project::Embedded { name, contents }) = files.pop() else {
+            return;
+        };
+        let bytes = contents.as_ref().to_vec();
+        match kind {
+            Dialog::OpenProject => self.open_project_bytes(PathBuf::from(name), &bytes),
             Dialog::Lut | Dialog::LoadPreset | Dialog::ImportPreset => {
                 let purpose = match kind {
                     Dialog::Lut => incoming::Purpose::Lut,
@@ -397,9 +559,25 @@ impl App {
         }
     }
 
-    /// Says that something the desktop app does is not in the web app yet.
-    fn not_yet(&mut self, what: &str) {
-        self.status = format!("{what} arrives in the web app in a later version");
+    /// Opens what is pasted into the page from now on, wherever the pointer is.
+    pub(crate) fn follow_pastes(&mut self) {
+        let (send, ctx) = (self.dialog_send.clone(), self.ui_context.clone());
+        crate::web::on_paste(move |files| {
+            let _ = send.send(Answer::Picked {
+                kind: Dialog::File,
+                files,
+            });
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// A file the browser handed over, for a batch job.
+#[cfg(target_arch = "wasm32")]
+fn handed(file: project::Embedded) -> batch::File {
+    batch::File {
+        path: file.name.into(),
+        contents: Some(file.contents),
     }
 }
 

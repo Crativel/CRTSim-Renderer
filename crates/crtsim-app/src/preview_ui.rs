@@ -36,6 +36,17 @@ impl App {
                 self.preview.pin(&self.config, self.source.input());
                 self.view = View::Compare;
             }
+            if ui
+                .button("Just the TV")
+                .on_hover_text(
+                    "Hide everything but the picture, and fill the screen with it (F11). A \
+                     still keeps its static and flicker moving, and a video plays round and \
+                     round. Esc comes back.",
+                )
+                .clicked()
+            {
+                self.start_tv(&ui.ctx().clone());
+            }
             ui.separator();
             ui.switch(self.preview.live_mut(), "Live preview");
             // Live, the preview already follows every change; off, Refresh catches it up.
@@ -83,10 +94,11 @@ impl App {
             export resolution. Inspect mask detail at Export resolution \
             and 1× zoom.",
         );
-        if let Ok(c) = self.config.with_max_output_side(
-            self.source.input().dimensions(),
-            self.preview.quality.side(),
-        ) {
+        if let Ok(c) = self
+            .preview
+            .sizing()
+            .of(&self.config, self.source.input().dimensions())
+        {
             let input = self.source.input().dimensions();
             if let (Ok((w, h)), Ok(signal)) = (c.output_size(input), c.signal_size(input)) {
                 let [columns, rows] = c.mask_repeats.resolve(signal);
@@ -130,6 +142,7 @@ impl App {
             // A row more for the subtitles of a video that has any.
             Some(timeline) if timeline.video.subtitles().next().is_some() => 168.,
             Some(_) => 136.,
+            None if self.has_live_controls() => 40.,
             None => 0.,
         };
         let available = egui::vec2(
@@ -182,6 +195,7 @@ impl App {
                 }
             });
         self.video_controls(ui);
+        self.live_controls(ui);
     }
 
     /// What changed since the look pinned, beneath the comparison.
@@ -236,6 +250,7 @@ impl App {
         let mut toggle = false;
         let mut seek = false;
         let mut looped = false;
+        let mut rerated = false;
         let mut subtitle = None;
         ui.separator();
         ui.add_enabled_ui(enabled, |ui| {
@@ -283,6 +298,21 @@ impl App {
                 if ui.button("Go").clicked() {
                     seek = true;
                 }
+                if matches!(timeline.video.source, crtsim_media::Source::Sequence(_)) {
+                    let mut fps = timeline.video.fps;
+                    let rate = ui
+                        .add(
+                            egui::DragValue::new(&mut fps)
+                                .range(1.0..=240.)
+                                .speed(0.25)
+                                .suffix(" fps"),
+                        )
+                        .on_hover_text("How fast the pictures play: their files do not say.");
+                    if rate.changed() {
+                        timeline.set_rate(fps);
+                        rerated = true;
+                    }
+                }
             });
             subtitle = subtitle_choice(ui, &timeline.video);
             ui.scope(|ui| {
@@ -315,6 +345,9 @@ impl App {
             timeline.shown + 1
         ));
         let pick = (seek && enabled && timeline.seeking()).then_some(timeline.picked);
+        if rerated {
+            self.stop_playback();
+        }
         if looped {
             self.set_loop_playback(self.loop_playback);
         }

@@ -149,7 +149,7 @@ mod tests {
         // With nothing exporting, the window closes as asked.
         assert_eq!(pass(&ctx, &mut app, true), (false, false));
         let dir = tempfile::tempdir().unwrap();
-        app.export(dir.path().join("crt.png"));
+        app.export(dir.path().join("crt.png"), false);
         assert_eq!(pass(&ctx, &mut app, true), (true, false));
         assert_eq!(app.closing, Closing::Asking);
         app.closing = Closing::WhenDone;
@@ -160,7 +160,7 @@ mod tests {
         assert_eq!(pass(&ctx, &mut app, true), (false, false));
         // An export that fails while the app waits to close stays open to say so.
         app.closing = Closing::Open;
-        app.export(dir.path().join("again.png"));
+        app.export(dir.path().join("again.png"), false);
         assert_eq!(pass(&ctx, &mut app, true), (true, false));
         app.closing = Closing::WhenDone;
         app.lane.finished();

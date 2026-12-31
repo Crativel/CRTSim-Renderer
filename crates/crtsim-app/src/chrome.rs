@@ -101,6 +101,16 @@ pub fn version(ui: &mut egui::Ui) {
     });
 }
 
+/// The lamp that says a live input or a watched folder is on.
+pub fn on_air(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(12., 16.), egui::Sense::hover());
+    let red = Color32::from_rgb(255, 72, 84);
+    ui.painter()
+        .circle_filled(r.center(), 7.0_f32, red.gamma_multiply(0.25));
+    ui.painter().circle_filled(r.center(), 4.0_f32, red);
+    ui.colored_label(red, egui::RichText::new("LIVE").strong().small());
+}
+
 pub fn status_light(ui: &mut egui::Ui, busy: bool, error: bool) {
     let (r, _) = ui.allocate_exact_size(egui::vec2(12., 16.), egui::Sense::hover());
     let color = if error {

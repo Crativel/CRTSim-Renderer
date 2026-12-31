@@ -6,6 +6,49 @@ use std::path::Path;
 
 const PRESET_KEYWORD: &[u8] = b"CRTSim-Renderer-Preset";
 
+/// The pictures and videos in `folder`, in the order a person would number them.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn media_in(folder: &Path) -> Vec<std::path::PathBuf> {
+    let known = media_extensions();
+    let mut files: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| {
+            let extension = path.extension().and_then(|e| e.to_str());
+            extension.is_some_and(|e| known.iter().any(|k| k.eq_ignore_ascii_case(e)))
+                && path.is_file()
+        })
+        .collect();
+    files.sort_by_cached_key(|path| in_order(&path.to_string_lossy()));
+    files
+}
+
+/// A name as it sorts: its letters whatever their case, and its numbers by their value, so 2
+/// comes before 10.
+#[cfg(not(target_arch = "wasm32"))]
+fn in_order(name: &str) -> Vec<(u128, String)> {
+    let mut parts: Vec<(u128, String)> = vec![];
+    let mut number = String::new();
+    let mut letters = String::new();
+    for letter in name.chars().chain(['\0']) {
+        if letter.is_ascii_digit() && number.len() < 38 {
+            if !letters.is_empty() {
+                parts.push((0, std::mem::take(&mut letters)));
+            }
+            number.push(letter);
+            continue;
+        }
+        if !number.is_empty() {
+            parts.push((number.parse().unwrap_or(0) + 1, String::new()));
+            number.clear();
+        }
+        letters.extend(letter.to_lowercase());
+    }
+    parts.push((0, letters));
+    parts
+}
+
 /// Everything Open File accepts as a source: images, then videos.
 pub fn media_extensions() -> Vec<&'static str> {
     [
@@ -254,6 +297,27 @@ pub fn preset_json(c: &Config) -> Result<Vec<u8>> {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_folder_is_shown_in_the_order_a_person_would_number_it() {
+        let folder = tempfile::tempdir().unwrap();
+        for name in [
+            "shot 10.png",
+            "Shot 2.PNG",
+            "shot 1.gif",
+            "notes.txt",
+            "a.jpg",
+        ] {
+            std::fs::write(folder.path().join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(folder.path().join("folder.png")).unwrap();
+        let names: Vec<_> = media_in(folder.path())
+            .iter()
+            .map(|path| crate::file_name(path))
+            .collect();
+        assert_eq!(names, ["a.jpg", "shot 1.gif", "Shot 2.PNG", "shot 10.png"]);
+    }
 
     #[test]
     fn a_retroarch_export_is_a_zip_of_one_folder_named_for_its_look() {

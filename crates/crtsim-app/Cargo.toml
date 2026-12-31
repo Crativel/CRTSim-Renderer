@@ -41,6 +41,8 @@ skrifa = { version = "0.44", default-features = false, features = ["std"] }
 # The desktop's native file dialogs. A browser page shows its own picker instead.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.14.1"
+# Reads pictures from the clipboard; egui's own window code writes them with it.
+arboard = { version = "3.6", features = ["wayland-data-control"] }
 # Asks GitHub for the latest release when a person checks for updates (ADR 4), trusting the
 # certificates the system trusts. A browser page is the latest release already.
 ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
@@ -60,9 +62,14 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
     "Blob",
     "BlobPropertyBag",
+    "Clipboard",
+    "ClipboardEvent",
+    "ClipboardItem",
     "CustomEvent",
     "CustomEventInit",
+    "DataTransfer",
     "Document",
+    "DisplayMediaStreamConstraints",
     "DomException",
     "Element",
     "Event",
@@ -74,6 +81,8 @@ web-sys = { version = "0.3", features = [
     "HtmlElement",
     "History",
     "HtmlInputElement",
+    "HtmlMediaElement",
+    "HtmlVideoElement",
     "IdbCursorWithValue",
     "IdbDatabase",
     "IdbFactory",
@@ -86,6 +95,12 @@ web-sys = { version = "0.3", features = [
     "ImageData",
     "ImageEncodeOptions",
     "Location",
+    "MediaDevices",
+    "MediaStream",
+    "MediaStreamConstraints",
+    "MediaStreamTrack",
+    "MediaStreamTrackState",
+    "Navigator",
     "OffscreenCanvas",
     "OffscreenCanvasRenderingContext2d",
     "Url",

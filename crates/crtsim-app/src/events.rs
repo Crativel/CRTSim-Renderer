@@ -64,6 +64,24 @@ impl App {
                     key,
                     result,
                 } => self.thumbnail_ready(ctx, generation, key, result),
+                Event::Copied(result) => {
+                    self.lane.finished();
+                    match result {
+                        Ok(image) => {
+                            let (width, height) = image.dimensions();
+                            ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied(
+                                [width as usize, height as usize],
+                                image.as_raw(),
+                            ));
+                            self.status = format!("Copied a {width}×{height} picture");
+                            sound::cue(ctx, sound::Sound::Done);
+                        }
+                        Err(Failure::Cancelled) => self.status = "Copy cancelled".into(),
+                        Err(Failure::Failed(e)) => self
+                            .notices
+                            .failed(Topic::Saving, format!("Cannot copy: {e:#}")),
+                    }
+                }
                 Event::Exported(result) => {
                     let finished = self.lane.finished();
                     self.queue_finished(&result, finished.cancelled);

@@ -5,16 +5,18 @@ use crate::{
     App, Dialog,
 };
 use crtsim_media::{
-    AnimationFormat, AnimationOptions, AnimationSummary, Audio, Container, Dither, Encoder,
-    Options, Quality, Subtitles, Timing, Video,
+    AnimationFormat, AnimationOptions, AnimationSummary, Audio, ClipEffects, Container, Dither,
+    Encoder, Options, Quality, Reveal, Subtitles, Timing, Transition, Video,
 };
 use eframe::egui;
 
-/// What an export writes: a video, or an animation without sound.
+/// What an export writes: a video, an animation without sound, or a picture for every frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExportFormat {
     Video(Container),
     Animation(AnimationFormat),
+    /// Numbered PNGs; in a browser, in one zip.
+    Sequence,
 }
 
 impl Default for ExportFormat {
@@ -33,12 +35,14 @@ impl ExportFormat {
             .into_iter()
             .map(Self::Video)
             .chain(animations)
+            .chain([Self::Sequence])
             .collect();
         #[cfg(not(target_arch = "wasm32"))]
         Container::ALL
             .map(Self::Video)
             .into_iter()
             .chain(animations)
+            .chain([Self::Sequence])
             .collect()
     }
 
@@ -46,6 +50,8 @@ impl ExportFormat {
         match self {
             Self::Video(container) => container.extension(),
             Self::Animation(format) => format.extension(),
+            Self::Sequence if cfg!(target_arch = "wasm32") => "zip",
+            Self::Sequence => "png",
         }
     }
 
@@ -56,6 +62,7 @@ impl ExportFormat {
             Self::Animation(AnimationFormat::Gif) => "GIF animation",
             Self::Animation(AnimationFormat::Webp) => "WebP animation",
             Self::Animation(AnimationFormat::Apng) => "Animated PNG",
+            Self::Sequence => "Numbered PNGs",
         }
     }
 
@@ -69,6 +76,7 @@ impl ExportFormat {
                 "Animated WebP · smaller, full color, no sound"
             }
             Self::Animation(AnimationFormat::Apng) => "Animated PNG · every pixel exact, no sound",
+            Self::Sequence => "PNG sequence · a numbered picture for every frame",
         }
     }
 
@@ -117,6 +125,15 @@ impl ExportFormat {
                  Browsers play it; a viewer that does not shows its first frame. The renderer \
                  preset is not stored in the file."
             }
+            Self::Sequence if cfg!(target_arch = "wasm32") => {
+                "Every frame exactly as rendered, numbered, in one zip: for an editor or \
+                 compositor to pick up. There is no sound, and a long clip makes a large file."
+            }
+            Self::Sequence => {
+                "Every frame exactly as rendered, numbered after the name you choose: for an \
+                 editor or compositor to pick up. There is no sound. It never replaces a file, \
+                 so choose a new folder or name each time."
+            }
         }
     }
 }
@@ -151,11 +168,24 @@ pub struct ExportDialog {
     batch: bool,
     /// Start an animation at the frame on screen instead of the beginning.
     from_current_frame: bool,
+    /// How long a still's clip lasts, in seconds.
+    still_seconds: f64,
     /// The likely size of the animation the export was asked about, until it is confirmed or
     /// the settings change.
     confirming: Option<u64>,
 }
 impl App {
+    /// What a video export is of: the video open, or the still shown for `seconds`.
+    pub(crate) fn export_source(&self, seconds: f64) -> anyhow::Result<Video> {
+        match &self.source.timeline {
+            Some(timeline) => Ok(timeline.video.clone()),
+            None => crtsim_media::still_clip(
+                self.source.name().into(),
+                self.source.input().clone(),
+                seconds,
+            ),
+        }
+    }
     pub fn open_video_export(&mut self, batch: bool) {
         self.stop_playback();
         // The subtitle on screen in the preview is the one the file draws, unless the choice
@@ -180,6 +210,7 @@ impl App {
             },
             batch,
             from_current_frame: false,
+            still_seconds: self.still_seconds,
             confirming: None,
         });
     }
@@ -231,8 +262,16 @@ impl App {
                     let encoder = match draft.format {
                         ExportFormat::Video(container) => draft.options.encoder.codec(container),
                         ExportFormat::Animation(format) => Ok(format.encoder()),
+                        ExportFormat::Sequence => Err(anyhow::anyhow!("written without FFmpeg")),
                     };
-                    let unavailable = if self.ffmpeg.missing() {
+                    // Numbered PNGs are written here, and need FFmpeg only to read a video.
+                    let read_here =
+                        self.source.timeline.as_ref().is_none_or(|t| {
+                            !matches!(t.video.source, crtsim_media::Source::Ffmpeg)
+                        });
+                    let unavailable = if draft.format == ExportFormat::Sequence && read_here {
+                        None
+                    } else if self.ffmpeg.missing() {
                         Some("Exporting needs FFmpeg, which was not found.".to_owned())
                     } else {
                         encoder.ok().filter(|e| self.ffmpeg.lacks(e)).map(|e| {
@@ -245,7 +284,31 @@ impl App {
                             setup |= ui.small_button("FFmpeg setup…").clicked();
                         });
                     }
+                    if self.source.timeline.is_none() && !draft.batch {
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            ui.label("Length");
+                            ui.add(
+                                egui::DragValue::new(&mut draft.still_seconds)
+                                    .range(0.1..=600.)
+                                    .speed(0.1)
+                                    .suffix(" s"),
+                            )
+                            .on_hover_text(
+                                "How long the picture shows. Its static and alternating \
+                                 artifacts move all the while, at 60 frames per second.",
+                            );
+                        });
+                    }
+                    if effect_settings(ui, &mut draft.options.effects) {
+                        draft.confirming = None;
+                    }
+                    draft.animation.effects = draft.options.effects;
                     match draft.format {
+                        ExportFormat::Sequence => {
+                            ui.separator();
+                            timing_controls(ui, &mut draft.options);
+                        }
                         ExportFormat::Video(container) => {
                             let notes = match &self.source.timeline {
                                 Some(timeline) if !draft.batch => {
@@ -277,10 +340,9 @@ impl App {
                                 &mut draft.animation,
                                 format,
                                 &mut draft.from_current_frame,
-                                frame,
+                                self.source.timeline.is_some().then_some(frame),
                             );
-                            if let Some(timeline) = &self.source.timeline {
-                                let video = &timeline.video;
+                            if let Ok(video) = &self.export_source(draft.still_seconds) {
                                 subtitle_settings(ui, video, &mut draft.subtitles, None);
                                 draft.animation.start = if draft.from_current_frame {
                                     video.frame_time(frame)
@@ -327,7 +389,7 @@ impl App {
         }
         if proceed {
             let valid = match draft.format {
-                ExportFormat::Video(_) => draft.options.validate(),
+                ExportFormat::Video(_) | ExportFormat::Sequence => draft.options.validate(),
                 ExportFormat::Animation(format) => draft.animation.validate(format),
             };
             if let Err(e) = valid {
@@ -344,6 +406,7 @@ impl App {
             }
             self.video_options = draft.options;
             self.animation_options = draft.animation;
+            self.still_seconds = draft.still_seconds;
             if !draft.batch {
                 self.export_subtitles = draft.subtitles;
                 self.export_format = draft.format;
@@ -353,6 +416,32 @@ impl App {
             self.export_dialog = Some(draft);
         }
     }
+}
+
+/// How the clip opens and closes, and whether the original shows beside the CRT; whether any
+/// of them changed.
+fn effect_settings(ui: &mut egui::Ui, effects: &mut ClipEffects) -> bool {
+    ui.separator();
+    let before = *effects;
+    let transitions = Transition::ALL.map(|transition| (transition, transition.name()));
+    ui.horizontal_wrapped(|ui| {
+        choice(ui, "Opens with", &mut effects.intro, &transitions);
+        choice(ui, "Closes with", &mut effects.outro, &transitions);
+    });
+    ui.small(
+        "Super Win the Game's own: the door it wipes between rooms, drawn by the CRT, and the \
+         fade of its title. They cover the clip's first and last moments and add no length.",
+    );
+    choice(
+        ui,
+        "Before and after",
+        &mut effects.reveal,
+        &Reveal::ALL.map(|reveal| (reveal, reveal.name())),
+    );
+    if effects.reveal != Reveal::Off {
+        ui.small("The original on the left of a divider, the CRT on its right.");
+    }
+    *effects != before
 }
 
 /// A video's codec, quality, timing, audio and track settings, with `subtitles` the video
@@ -559,13 +648,14 @@ fn subtitle_settings(
     }
 }
 
-/// An animation's size, rate, span and encoding. `frame` is the frame on screen, from 0.
+/// An animation's size, rate, span and encoding. `frame` is the frame on screen, from 0, of a
+/// source that has frames.
 fn animation_settings(
     ui: &mut egui::Ui,
     options: &mut AnimationOptions,
     format: AnimationFormat,
     from_current_frame: &mut bool,
-    frame: u64,
+    frame: Option<u64>,
 ) {
     ui.separator();
     ui.horizontal(|ui| {
@@ -608,10 +698,15 @@ fn animation_settings(
             (Timing::Disabled, "Persistence off"),
         ],
     );
-    ui.checkbox(
-        from_current_frame,
-        format!("Start at the frame shown ({})", frame + 1),
-    );
+    match frame {
+        Some(frame) => {
+            ui.checkbox(
+                from_current_frame,
+                format!("Start at the frame shown ({})", frame + 1),
+            );
+        }
+        None => *from_current_frame = false,
+    }
     ui.horizontal(|ui| {
         let mut limited = options.max_seconds.is_some();
         if ui.checkbox(&mut limited, "Only the first").changed() {

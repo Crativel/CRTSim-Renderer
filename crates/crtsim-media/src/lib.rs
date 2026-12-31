@@ -8,6 +8,8 @@ mod effects;
 mod export;
 mod gif_writer;
 pub mod jobs;
+#[cfg(not(target_arch = "wasm32"))]
+mod live;
 mod made_here;
 pub mod mux;
 mod plan;
@@ -16,6 +18,8 @@ mod process;
 mod sequence;
 mod sheet;
 mod tools;
+#[cfg(not(target_arch = "wasm32"))]
+mod watch;
 mod webp_writer;
 pub mod zip;
 
@@ -31,6 +35,8 @@ pub use export::{
     export, export_animation, export_animation_here, export_animation_with, export_sequence,
     export_with, Progress, Rate,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use live::{live_inputs, InputKind, Live, LiveInput};
 use probe::is_text_subtitle;
 pub use probe::{
     frame_count, probe, probe_demuxed, Contents, Source, Still, Track, TrackKind, Video,
@@ -38,6 +44,8 @@ pub use probe::{
 pub use sequence::{natural, ImageSequence, Pattern, Zipped, DEFAULT_FPS};
 pub use sheet::Sheet;
 pub use tools::{Found, Tool, ToolCheck};
+#[cfg(not(target_arch = "wasm32"))]
+pub use watch::Watch;
 
 use anyhow::{ensure, Context, Result};
 use crtsim_core::config::Config;

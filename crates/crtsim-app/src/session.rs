@@ -116,13 +116,17 @@ impl App {
         }
     }
 
-    fn snapshot(&self) -> Project {
+    /// The project as it stands, carrying the files of a source that has no path to open again
+    /// by when they come to no more than `embed` bytes.
+    fn snapshot(&self, embed: usize) -> Project {
         let (source, built_in, frame) = self.source.saved();
         Project {
             version: 1,
             source,
             built_in,
             frame,
+            sequence_fps: self.source.sequence_fps(),
+            embedded: self.source.embedded(embed),
             config: self.config.clone(),
             options: self.video_options.clone(),
             queue: self.queue.items().to_vec(),
@@ -130,7 +134,7 @@ impl App {
     }
 
     pub fn save_session(&mut self) {
-        let snapshot = self.snapshot();
+        let snapshot = self.snapshot(project::EMBED_BYTES_IN_SESSION);
         let store = self.app_data().cloned();
         // Nor while a project waits for its source, its settings not yet applied.
         let loading = self.lane.is_loading() || self.source.restoring();
@@ -161,9 +165,15 @@ impl App {
     }
 
     pub fn save_project_file(&mut self, path: PathBuf) {
-        match project::save(&path, &self.snapshot()) {
+        match project::save(&path, &self.snapshot(project::EMBED_BYTES)) {
             Ok(()) => {
                 self.status = format!("Saved project {}", path.display());
+                // What a browser or the clipboard handed over has no file to open again.
+                if *self.source.kind() == source::Kind::Picked
+                    && self.source.embedded(project::EMBED_BYTES).is_empty()
+                {
+                    self.status += ", without its source, which is too large to go with it";
+                }
                 self.opened_project(path);
             }
             Err(e) => self
@@ -174,6 +184,20 @@ impl App {
 
     pub fn open_project(&mut self, path: PathBuf) {
         match project::read(&path) {
+            Ok(p) => {
+                self.restore_project(p);
+                self.opened_project(path);
+            }
+            Err(e) => self
+                .notices
+                .failed(Topic::Opening, format!("Cannot open project: {e:#}")),
+        }
+    }
+
+    /// Opens the project a browser handed over, called `path`.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn open_project_bytes(&mut self, path: PathBuf, bytes: &[u8]) {
+        match project::parse(bytes, std::path::Path::new("")) {
             Ok(p) => {
                 self.restore_project(p);
                 self.opened_project(path);
@@ -260,6 +284,10 @@ impl App {
                 }
                 ui.close();
             }
+            // A browser cannot open a file again by its name.
+            if cfg!(target_arch = "wasm32") {
+                return;
+            }
             ui.separator();
             ui.label("Recent projects");
             for path in self.session.recent().to_vec() {
@@ -282,6 +310,8 @@ mod tests {
             source: None,
             built_in: project::BuiltIn::TestCard,
             frame,
+            sequence_fps: None,
+            embedded: vec![],
             config: crtsim_core::config::Config::general(),
             options: Default::default(),
             queue: vec![],

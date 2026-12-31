@@ -8,16 +8,17 @@
 //! project or session as the file to open again, the built-in source, and the frame.
 use crate::{
     file_name,
-    project::{BuiltIn, Project},
+    project::{BuiltIn, Embedded, Project},
     texture,
     timeline::Timeline,
     worker::{Failure, Job, Loaded},
 };
 use crtsim_core::config;
+use crtsim_media::Pattern;
 use eframe::egui::{self, TextureHandle};
 use image::RgbaImage;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{atomic::AtomicBool, Arc},
 };
 
@@ -26,10 +27,16 @@ use std::{
 pub enum Kind {
     TestCard,
     VideoTestCard,
-    /// An image, video or animation on disk. A video or animation has a timeline.
+    /// The title screen's seven pictures, taking turns.
+    TitleScreen,
+    /// An image, video or animation on disk, or an image sequence by its pattern. All but an
+    /// image have a timeline.
     File(PathBuf),
-    /// A file a browser handed over, which cannot be opened again by name.
+    /// A file handed over with its contents, by a browser, the clipboard or a project, which
+    /// cannot be opened again by name; or several, an image sequence's frames.
     Picked,
+    /// What a live input last showed.
+    Live,
     /// A project's source that is not there or could not be opened. The test card shows in its
     /// place, and saving keeps the file, so the project opens it again once it is back.
     Missing {
@@ -59,10 +66,10 @@ pub struct Arrived {
     pub project: Option<Project>,
 }
 
-/// The load under way: whether it is of bytes a browser handed over, and the project waiting
+/// The load under way: the files it is of, if they were handed over, and the project waiting
 /// for it.
 struct Pending {
-    picked: bool,
+    picked: Option<Vec<Embedded>>,
     project: Option<Project>,
 }
 
@@ -74,6 +81,8 @@ pub struct Source {
     original: TextureHandle,
     /// Where the editor is in the video open, if one is.
     pub timeline: Option<Timeline>,
+    /// The files handed over that are open, for a project to carry.
+    picked: Vec<Embedded>,
     pending: Option<Pending>,
     /// What an image opened from now on does with its colour profile.
     pub profiles: crtsim_core::input::Profiles,
@@ -90,6 +99,7 @@ impl Source {
             original: texture(ctx, "original", &card, 2048),
             input: Arc::new(card),
             timeline: None,
+            picked: vec![],
             pending: None,
             profiles: Default::default(),
         }
@@ -127,7 +137,7 @@ impl Source {
     /// Opens the file at `path`: a video or animation at `frame`, else an image.
     fn open_at(&mut self, path: PathBuf, frame: u64) -> Job {
         self.pending = Some(Pending {
-            picked: false,
+            picked: None,
             project: None,
         });
         if crtsim_media::MediaKind::of(&path).is_moving() {
@@ -136,19 +146,16 @@ impl Source {
         Job::Load(path, self.profiles)
     }
 
-    /// Opens a file a browser handed over, by its `name` and contents.
-    #[cfg_attr(
-        all(not(test), not(target_arch = "wasm32")),
-        expect(dead_code, reason = "the desktop opens files by path")
-    )]
-    pub fn open_bytes(&mut self, name: String, bytes: Vec<u8>) -> Job {
+    /// Opens files handed over with their contents, at `frame`: one as it would open from a
+    /// disk, several as an image sequence.
+    pub fn open_files(&mut self, files: Vec<Embedded>, frame: u64) -> Job {
         self.pending = Some(Pending {
-            picked: true,
+            picked: Some(files.clone()),
             project: None,
         });
         Job::LoadBytes {
-            name,
-            bytes,
+            files,
+            frame,
             profiles: self.profiles,
         }
     }
@@ -158,7 +165,7 @@ impl Source {
         let timeline = self.timeline.as_ref()?;
         let cached = (timeline.video.clone(), timeline.frames);
         self.pending = Some(Pending {
-            picked: self.kind == Kind::Picked,
+            picked: (self.kind == Kind::Picked).then(|| std::mem::take(&mut self.picked)),
             project: None,
         });
         Some(video(timeline.video.path.clone(), frame, Some(cached)))
@@ -167,12 +174,22 @@ impl Source {
     /// Opens the video test card at `frame`. It is drawn rather than read, so it opens as an
     /// animation does, without a file or FFmpeg.
     pub fn open_video_test_card(&mut self, frame: u64) -> Job {
-        let clip = crtsim_media::test_clip();
+        self.open_drawn(crtsim_media::test_clip(), frame)
+    }
+
+    /// Opens the title screen's pictures at `frame`, drawn as the video test card is.
+    pub fn open_title_screen(&mut self, frame: u64) -> Job {
+        self.open_drawn(crtsim_media::attract_clip(), frame)
+    }
+
+    /// Opens `clip`, whose frames are drawn here, at `frame` or its last.
+    fn open_drawn(&mut self, clip: crtsim_media::Video, frame: u64) -> Job {
         let frames = clip.frames.unwrap_or(1);
         self.pending = Some(Pending {
-            picked: false,
+            picked: None,
             project: None,
         });
+        let frame = frame.min(frames.saturating_sub(1));
         video(clip.path.clone(), frame, Some((clip, frames)))
     }
 
@@ -180,7 +197,10 @@ impl Source {
     /// is built in or missing, puts that in place for the project to apply now.
     pub fn restore(&mut self, project: Project) -> Restoring {
         let opening = match (&project.source, project.built_in) {
-            (Some(path), _) if !path.exists() => {
+            _ if !project.embedded.is_empty() => {
+                self.open_files(project.embedded.clone(), project.frame)
+            }
+            (Some(path), _) if !exists(path) => {
                 let error = format!(
                     "Project source is missing: {}. Edits and queue were recovered. Use Open \
                      File to relink the source.",
@@ -193,10 +213,8 @@ impl Source {
                 };
             }
             (Some(path), _) => self.open_at(path.clone(), project.frame),
-            (None, BuiltIn::VideoTestCard) => {
-                let frame = project.frame.min(crtsim_core::test_clip::FRAMES - 1);
-                self.open_video_test_card(frame)
-            }
+            (None, BuiltIn::VideoTestCard) => self.open_video_test_card(project.frame),
+            (None, BuiltIn::TitleScreen) => self.open_title_screen(project.frame),
             (None, BuiltIn::TestCard) => {
                 self.test_card();
                 return Restoring::Apply {
@@ -220,13 +238,17 @@ impl Source {
     /// be opened is missing, and the project applies either way.
     pub fn loaded(&mut self, result: Result<Loaded, Failure>) -> Arrived {
         let pending = self.pending.take().unwrap_or(Pending {
-            picked: false,
+            picked: None,
             project: None,
         });
         let project = pending.project;
-        let loaded = match result {
+        let mut loaded = match result {
             Ok(loaded) => loaded,
             Err(failure) => {
+                // The frame before it stays, and so do the files it is of.
+                if self.kind == Kind::Picked && self.picked.is_empty() {
+                    self.picked = pending.picked.unwrap_or_default();
+                }
                 // The project's source stays its source, to open once it can be.
                 let missing = project
                     .as_ref()
@@ -247,9 +269,16 @@ impl Source {
             (None, Some(note)) => format!("Image loaded. {note}"),
             (None, None) => "Image loaded".into(),
         };
-        let kind = match &loaded.timeline {
-            Some(timeline) if timeline.is_video_test_card() => Kind::VideoTestCard,
-            _ if pending.picked => Kind::Picked,
+        if let (Some(timeline), Some(fps)) = (
+            &mut loaded.timeline,
+            project.as_ref().and_then(|p| p.sequence_fps),
+        ) {
+            timeline.set_rate(fps);
+        }
+        let kind = match loaded.timeline.as_ref().map(|t| &t.video.source) {
+            Some(crtsim_media::Source::TestClip) => Kind::VideoTestCard,
+            Some(crtsim_media::Source::Attract) => Kind::TitleScreen,
+            _ if pending.picked.is_some() => Kind::Picked,
             _ => Kind::File(loaded.path.clone()),
         };
         self.show(
@@ -259,6 +288,9 @@ impl Source {
             loaded.image,
             &loaded.thumbnail,
         );
+        if self.kind == Kind::Picked {
+            self.picked = pending.picked.unwrap_or_default();
+        }
         Arrived {
             changed: true,
             opened: Ok(status),
@@ -276,6 +308,54 @@ impl Source {
         self.input = Arc::new(frame);
     }
 
+    /// What a live input called `name` shows now, which becomes the image edited and the
+    /// original shown, when `uploads` says it is on screen.
+    pub fn live(&mut self, name: &str, frame: Arc<RgbaImage>, uploads: bool) {
+        if self.kind != Kind::Live || self.name != name {
+            self.kind = Kind::Live;
+            self.name = name.to_owned();
+            self.timeline = None;
+            self.picked.clear();
+        }
+        if uploads {
+            self.original = texture(&self.ctx, "live-source", &frame, 2048);
+        }
+        self.input = frame;
+    }
+
+    /// The live input has stopped: its last picture becomes a picture like any other handed
+    /// over, which a project carries.
+    pub fn freeze(&mut self) -> anyhow::Result<()> {
+        if self.kind != Kind::Live {
+            return Ok(());
+        }
+        self.original = texture(&self.ctx, "live-source", &self.input, 2048);
+        self.kind = Kind::Picked;
+        let png = crate::files::png_bytes((*self.input).clone(), None, &Default::default())?;
+        self.picked = vec![Embedded {
+            name: format!("{}.png", self.name),
+            contents: crtsim_media::Contents(png.into()),
+        }];
+        Ok(())
+    }
+
+    /// The files of a source that has no path to open again by, for a project to carry, if
+    /// they come to no more than `limit` bytes.
+    pub fn embedded(&self, limit: usize) -> Vec<Embedded> {
+        let size: usize = self.picked.iter().map(|f| f.contents.as_ref().len()).sum();
+        if size <= limit {
+            self.picked.clone()
+        } else {
+            vec![]
+        }
+    }
+
+    /// The rate an image sequence plays at, if one is open.
+    pub fn sequence_fps(&self) -> Option<f64> {
+        let video = &self.timeline.as_ref()?.video;
+        matches!(video.source, crtsim_media::Source::Sequence(_)).then_some(video.fps)
+    }
+
     /// The source as a project or session saves it: the file to open again, if there is one
     /// it can open by name, what stands in when there is not, and the frame.
     pub fn saved(&self) -> (Option<PathBuf>, BuiltIn, u64) {
@@ -287,7 +367,9 @@ impl Source {
             Kind::File(path) => (file(path), BuiltIn::TestCard, frame),
             Kind::Missing { path, frame } => (file(path), BuiltIn::TestCard, *frame),
             Kind::VideoTestCard => (None, BuiltIn::VideoTestCard, frame),
-            Kind::TestCard | Kind::Picked => (None, BuiltIn::TestCard, 0),
+            Kind::TitleScreen => (None, BuiltIn::TitleScreen, frame),
+            Kind::Picked => (None, BuiltIn::TestCard, frame),
+            Kind::TestCard | Kind::Live => (None, BuiltIn::TestCard, 0),
         }
     }
 
@@ -323,10 +405,19 @@ impl Source {
     ) {
         self.kind = kind;
         self.name = name;
+        self.picked.clear();
         self.timeline = timeline;
         self.original = texture(&self.ctx, "original", thumbnail, 2048);
         self.input = Arc::new(input);
     }
+}
+
+/// Whether the source at `path` is there: a file, or at least one frame of a sequence.
+fn exists(path: &Path) -> bool {
+    path.exists()
+        || Pattern::parse(path)
+            .and_then(|pattern| pattern.files().ok())
+            .is_some_and(|files| !files.is_empty())
 }
 
 const TEST_CARD: &str = "Built-in test card";
@@ -369,6 +460,8 @@ mod tests {
             source,
             built_in,
             frame,
+            sequence_fps: None,
+            embedded: vec![],
             config: Config::general(),
             options: Default::default(),
             queue: vec![],
@@ -413,7 +506,13 @@ mod tests {
             (Some("photo.png".into()), BuiltIn::TestCard, 0)
         );
         // A browser's file cannot be opened again by name.
-        let _ = source.open_bytes("picked.png".into(), vec![]);
+        let _ = source.open_files(
+            vec![Embedded {
+                name: "picked.png".into(),
+                contents: crtsim_media::Contents(vec![].into()),
+            }],
+            0,
+        );
         let _ = source.loaded(loaded("picked.png", None));
         assert_eq!(*source.kind(), Kind::Picked);
         assert_eq!(source.saved(), (None, BuiltIn::TestCard, 0));

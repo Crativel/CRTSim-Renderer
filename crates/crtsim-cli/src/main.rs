@@ -73,6 +73,27 @@ enum Command {
         #[command(flatten)]
         moving: Moving,
     },
+    /// Render each picture or video saved into a folder as it lands, until stopped with Ctrl+C.
+    /// Pictures become PNGs and what moves becomes MKV, which needs FFmpeg. A file saved again
+    /// is rendered again, over the last.
+    Watch {
+        /// The folder to watch. What is in it already is left alone until saved again.
+        folder: PathBuf,
+        /// Where the renders go; a folder named crt inside the one watched if omitted.
+        #[arg(short, long)]
+        output_dir: Option<PathBuf>,
+        /// JSON overrides; omitted fields use the public-reference defaults. Read again for
+        /// each file, so the look can be edited meanwhile.
+        #[arg(long, conflicts_with = "preset")]
+        config: Option<PathBuf>,
+        /// An included preset by name, such as "NTSC 240p"; `presets` lists them.
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long, value_enum, default_value = "auto")]
+        backend: Backend,
+        #[command(flatten)]
+        colors: Colors,
+    },
     /// Print the included presets and the resolution presets.
     Presets,
     /// Render one image through many looks into a labelled grid, to compare them: every
@@ -544,6 +565,86 @@ fn render_moving(
     Ok(())
 }
 
+/// Renders what is saved into `folder` into `output`, with what `look` gives at the time, until
+/// the program is stopped.
+fn watch(
+    folder: &Path,
+    output: &Path,
+    look: impl Fn() -> Result<Config>,
+    backend: Backend,
+    colors: &Colors,
+) -> Result<()> {
+    look()?.validate()?;
+    let space = colors.space()?;
+    let mut watch = crtsim_media::Watch::new(folder)?;
+    ensure!(
+        !output.exists() || fs::canonicalize(output)? != fs::canonicalize(folder)?,
+        "Renders saved into the folder watched would be rendered again; choose another --output-dir"
+    );
+    fs::create_dir_all(output).with_context(|| format!("Cannot create {}", output.display()))?;
+    let renderer = renderer(backend)?;
+    eprintln!(
+        "Watching {}; renders go to {}. Ctrl+C stops.",
+        folder.display(),
+        output.display()
+    );
+    let mut failing = false;
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let files = match watch.look() {
+            Ok(files) => files,
+            Err(e) => {
+                if !std::mem::replace(&mut failing, true) {
+                    eprintln!("{e:#}; waiting for it to come back");
+                }
+                continue;
+            }
+        };
+        failing = false;
+        for file in files {
+            let started = std::time::Instant::now();
+            // One file that cannot be rendered does not stop the next.
+            match render_watched(&file, output, &look, &renderer, colors.profiles(), &space) {
+                Ok(made) => eprintln!(
+                    "Saved {} in {:.2}s",
+                    made.display(),
+                    started.elapsed().as_secs_f64()
+                ),
+                Err(e) => eprintln!("{}: {e:#}", file.display()),
+            }
+        }
+    }
+}
+
+/// Renders `file` into the folder `output`, over what was made of it before.
+fn render_watched(
+    file: &Path,
+    output: &Path,
+    look: impl Fn() -> Result<Config>,
+    renderer: &Renderer,
+    profiles: input::Profiles,
+    space: &color::Space,
+) -> Result<PathBuf> {
+    let config = look()?;
+    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    if crtsim_media::MediaKind::of(file).batch_as_video() {
+        let made = output.join(format!("{stem}-crt.mkv"));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let video = crtsim_media::probe(file, &cancel)?;
+        let options = crtsim_media::Options::default();
+        crtsim_media::export(&video, &made, &config, &options, renderer, &cancel, |_| {})?;
+        return Ok(made);
+    }
+    let made = output.join(format!("{stem}-crt.png"));
+    let picture = source(Some(file), profiles)?;
+    let finished = pollster::block_on(renderer.still(&picture, &config, None, |_| {}))?;
+    // Written beside it first, so a viewer never finds half a picture.
+    let part = output.join(format!(".{stem}-crt.png.part"));
+    fs::write(&part, space.png(&finished)?)?;
+    fs::rename(&part, &made)?;
+    Ok(made)
+}
+
 fn ensure_new_png(output: &Path) -> Result<()> {
     ensure!(!output.exists(), "Output already exists; choose a new path");
     ensure!(
@@ -666,6 +767,22 @@ fn main() -> Result<()> {
                     file.write_all(serde_json::to_string(&m)?.as_bytes())?;
                 }
             }
+        }
+        Command::Watch {
+            folder,
+            output_dir,
+            config,
+            preset: preset_name,
+            backend,
+            colors,
+        } => {
+            let output = output_dir.unwrap_or_else(|| folder.join("crt"));
+            let look = || match (&config, &preset_name) {
+                (Some(path), _) => Config::from_json_slice(&fs::read(path)?),
+                (None, Some(name)) => preset(name),
+                (None, None) => Ok(Config::default()),
+            };
+            watch(&folder, &output, look, backend, &colors)?;
         }
         Command::Render {
             input,

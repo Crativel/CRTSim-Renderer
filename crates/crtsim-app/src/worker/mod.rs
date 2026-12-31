@@ -1,11 +1,12 @@
 mod export;
 mod lanes;
+pub mod live;
 
 pub use export::Export;
 use lanes::Inbox;
 pub use lanes::{Jobs, PreviewLane, Runtime, Stopped, WorkLane};
 
-use crate::{file_name, preview::Kind, timeline::Timeline};
+use crate::{file_name, preview::Kind, project::Embedded, timeline::Timeline};
 use anyhow::{ensure, Result};
 use crtsim_core::{config::Config, nes_luts, RenderProgress, Renderer, Sequence, Stage};
 use crtsim_media::{Options, Progress, Video};
@@ -157,14 +158,11 @@ pub struct Colors {
 pub enum Job {
     /// An image, its colour profile used as asked.
     Load(PathBuf, crtsim_core::input::Profiles),
-    /// An image handed over by name and contents, as a browser gives a file picked or dropped.
-    #[cfg_attr(
-        all(not(test), not(target_arch = "wasm32")),
-        expect(dead_code, reason = "the desktop opens files by path")
-    )]
+    /// A file handed over by name and contents, as a browser gives one picked or dropped, or
+    /// several, an image sequence's frames. What moves opens at `frame`.
     LoadBytes {
-        name: String,
-        bytes: Vec<u8>,
+        files: Vec<Embedded>,
+        frame: u64,
         profiles: crtsim_core::input::Profiles,
     },
     LoadVideo {
@@ -187,10 +185,23 @@ pub enum Job {
         cancel: Arc<AtomicBool>,
         colors: Colors,
     },
+    /// Rendered as an export would be, for the clipboard: the CRT's picture, or with
+    /// `compare` the original on its left half.
+    Copy {
+        input: Arc<RgbaImage>,
+        config: Config,
+        compare: bool,
+        cancel: Arc<AtomicBool>,
+    },
     Playback {
         video: Video,
         options: Options,
         feed: Feed,
+    },
+    /// The CRT running on over a live input, or over a still.
+    Live {
+        input: live::Input,
+        feed: live::Feed,
     },
     Shutdown,
 }
@@ -201,8 +212,10 @@ impl Job {
         match self {
             Self::LoadVideo { cancel, .. }
             | Self::ImportPreset { cancel, .. }
+            | Self::Copy { cancel, .. }
             | Self::Export { cancel, .. } => Some(cancel),
             Self::Playback { feed, .. } => Some(&feed.cancel),
+            Self::Live { feed, .. } => Some(&feed.cancel),
             Self::Load(..) | Self::LoadBytes { .. } | Self::Shutdown => None,
         }
     }
@@ -335,6 +348,8 @@ pub enum Event {
         result: Result<Previewed>,
     },
     Exported(Outcome<PathBuf>),
+    /// A picture rendered for the clipboard.
+    Copied(Outcome<RgbaImage>),
     Thumbnail {
         generation: u64,
         key: ThumbnailKey,
@@ -517,16 +532,20 @@ async fn work_lane(ctx: egui::Context, gpu: Gpu, jobs: Inbox<Job>, events: mpsc:
                 play(&mut graphics, &ctx, &video, &options, &feed).await;
                 continue;
             }
+            Job::Live { input, feed } => {
+                live::watch(&mut graphics, &ctx, input, &feed).await;
+                continue;
+            }
             // Loading an image cannot be cancelled.
             Job::Load(path, profiles) => {
                 Event::Loaded(load_image(path, profiles).map_err(Failure::Failed))
             }
             Job::LoadBytes {
-                name,
-                bytes,
+                files,
+                frame,
                 profiles,
             } => Event::Loaded(
-                load_bytes(name, bytes, profiles)
+                load_bytes(files, frame, profiles)
                     .await
                     .map_err(Failure::Failed),
             ),
@@ -547,6 +566,19 @@ async fn work_lane(ctx: egui::Context, gpu: Gpu, jobs: Inbox<Job>, events: mpsc:
             } => Event::PresetImported(
                 import_preset(path, input, &cancel).map_err(|e| Failure::of(e, &cancel)),
             ),
+            Job::Copy {
+                input,
+                config,
+                compare,
+                cancel,
+            } => Event::Copied(
+                graphics
+                    .guard(STILL_FAILED, async |g| {
+                        export::finished(g, &input, &config, compare, &cancel, &progress).await
+                    })
+                    .await
+                    .map_err(|e| Failure::of(e, &cancel)),
+            ),
             Job::Export {
                 export,
                 path,
@@ -558,7 +590,7 @@ async fn work_lane(ctx: egui::Context, gpu: Gpu, jobs: Inbox<Job>, events: mpsc:
                         export.run(g, &path, &cancel, &progress, &colors).await
                     })
                     .await
-                    .map(|()| path)
+                    .map(|()| export.wrote(path))
                     .map_err(|e| Failure::of(e, &cancel)),
             ),
         };
@@ -603,36 +635,52 @@ fn original(image: &RgbaImage) -> RgbaImage {
         .to_rgba8()
 }
 
-/// A file a browser handed over: a video or animation opens with its frames, anything else
-/// as an image.
+/// Files handed over with their contents: several are an image sequence, a video or animation
+/// opens with its frames, and anything else as an image. A video opens at `frame`.
 async fn load_bytes(
-    name: String,
-    bytes: Vec<u8>,
+    mut files: Vec<Embedded>,
+    frame: u64,
     profiles: crtsim_core::input::Profiles,
 ) -> Result<Loaded> {
-    let path = PathBuf::from(&name);
-    let contents = crtsim_media::Contents(bytes.into());
-    let video = if crtsim_media::MediaKind::of(&path) == crtsim_media::MediaKind::Video {
-        Some(crtsim_media::probe_demuxed(path.clone(), contents.clone())?)
-    } else if let Some(format) = crtsim_media::detect_bytes(&path, &contents) {
-        let cancel = Arc::new(AtomicBool::new(false));
-        Some(crtsim_media::probe_bytes(
-            path.clone(),
-            contents.clone(),
-            format,
-            &cancel,
-        )?)
-    } else {
-        None
+    if files.len() > 1 {
+        let files = files
+            .into_iter()
+            .map(|file| (file.name.into(), file.contents))
+            .collect();
+        let video = crtsim_media::sequence_from_files(files, crtsim_media::DEFAULT_FPS)?;
+        return open_at(video, frame).await;
+    }
+    let Some(Embedded { name, contents }) = files.pop() else {
+        anyhow::bail!("No file was handed over");
     };
-    if let Some(video) = video {
-        let frames = video.frames.unwrap_or(1);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let image = crate::frames::frame(&video, 0, &cancel).await?;
-        return Ok(opened(video, 0, frames, image));
+    let path = PathBuf::from(&name);
+    if let Some(video) = moving(&path, &contents)? {
+        return open_at(video, frame).await;
     }
     let decoded = crtsim_core::input::read_bytes(contents.as_ref(), profiles)?;
     Ok(loaded(path, name, decoded.image, decoded.note))
+}
+
+/// The file called `path`, handed over as `contents`, as a video, if it moves.
+fn moving(path: &Path, contents: &crtsim_media::Contents) -> Result<Option<Video>> {
+    if crtsim_media::MediaKind::of(path) == crtsim_media::MediaKind::Video {
+        // The desktop's FFmpeg reads files, so only a browser decodes one handed over.
+        return crtsim_media::probe_demuxed(path.to_owned(), contents.clone()).map(Some);
+    }
+    let Some(format) = crtsim_media::detect_bytes(path, contents) else {
+        return Ok(None);
+    };
+    let cancel = Arc::new(AtomicBool::new(false));
+    crtsim_media::probe_bytes(path.to_owned(), contents.clone(), format, &cancel).map(Some)
+}
+
+/// `video`, whose frame count is known, opened at `frame` or its last.
+async fn open_at(video: Video, frame: u64) -> Result<Loaded> {
+    let frames = video.frames.unwrap_or(1);
+    let frame = frame.min(frames.saturating_sub(1));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let image = crate::frames::frame(&video, frame, &cancel).await?;
+    Ok(opened(video, frame, frames, image))
 }
 
 async fn load_video(
@@ -784,7 +832,7 @@ async fn play(
                             None => return Ok(()),
                             Some(back) => item = back,
                         }
-                        pause().await;
+                        pause(AGAIN).await;
                     }
                 },
             )
@@ -799,7 +847,7 @@ async fn play(
             match frames.try_send(item) {
                 Err(mpsc::TrySendError::Full(back)) => {
                     item = back;
-                    pause().await;
+                    pause(AGAIN).await;
                 }
                 _ => break,
             }
@@ -826,12 +874,15 @@ fn offer(
     }
 }
 
-/// A short wait before trying the feed again: a sleep on a thread, a timer in a browser.
-async fn pause() {
+/// How long to wait before trying the feed again.
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(5);
+
+/// A short wait: a sleep on a thread, a timer in a browser.
+async fn pause(wait: std::time::Duration) {
     #[cfg(target_arch = "wasm32")]
-    crate::web::sleep(5).await;
+    crate::web::sleep(wait.as_millis() as i32).await;
     #[cfg(not(target_arch = "wasm32"))]
-    std::thread::sleep(std::time::Duration::from_millis(5));
+    std::thread::sleep(wait);
 }
 
 #[cfg(test)]
@@ -979,8 +1030,11 @@ mod tests {
             worker
                 .jobs
                 .send(Job::LoadBytes {
-                    name: "picked.png".into(),
-                    bytes: png.clone(),
+                    files: vec![Embedded {
+                        name: "picked.png".into(),
+                        contents: crtsim_media::Contents(png.clone().into()),
+                    }],
+                    frame: 0,
                     profiles: Default::default(),
                 })
                 .unwrap();
@@ -994,8 +1048,11 @@ mod tests {
             worker
                 .jobs
                 .send(Job::LoadBytes {
-                    name: "broken.png".into(),
-                    bytes: b"not a picture".to_vec(),
+                    files: vec![Embedded {
+                        name: "broken.png".into(),
+                        contents: crtsim_media::Contents(b"not a picture".to_vec().into()),
+                    }],
+                    frame: 0,
                     profiles: Default::default(),
                 })
                 .unwrap();
@@ -1027,8 +1084,11 @@ mod tests {
     fn an_animation_handed_over_as_bytes_opens_with_its_frames_on_either_runtime() {
         for (runtime, worker, next) in workers() {
             let job = Job::LoadBytes {
-                name: "clip.gif".into(),
-                bytes: animated_gif(4),
+                files: vec![Embedded {
+                    name: "clip.gif".into(),
+                    contents: crtsim_media::Contents(animated_gif(4).into()),
+                }],
+                frame: 0,
                 profiles: Default::default(),
             };
             worker.jobs.send(job).unwrap();
@@ -1076,7 +1136,10 @@ mod tests {
                 assert_eq!(loaded.name, "Video test card", "{runtime}");
                 assert_eq!(loaded.image, crtsim_core::test_clip::frame(frame));
                 let timeline = loaded.timeline.expect("the clip has a timeline");
-                assert!(timeline.is_video_test_card());
+                assert!(matches!(
+                    timeline.video.source,
+                    crtsim_media::Source::TestClip
+                ));
                 assert_eq!((timeline.shown, timeline.frames), (frame, 600));
             }
             stop(worker);
@@ -1185,8 +1248,11 @@ mod tests {
         worker
             .jobs
             .send(Job::LoadBytes {
-                name: "clip.gif".into(),
-                bytes: animated_gif(3),
+                files: vec![Embedded {
+                    name: "clip.gif".into(),
+                    contents: crtsim_media::Contents(animated_gif(3).into()),
+                }],
+                frame: 0,
                 profiles: Default::default(),
             })
             .unwrap();
@@ -1393,6 +1459,7 @@ mod tests {
                             warmup: 240,
                             ..Config::default()
                         },
+                        compare: false,
                     },
                     path: dir.path().join("export.png"),
                     cancel: cancel.clone(),

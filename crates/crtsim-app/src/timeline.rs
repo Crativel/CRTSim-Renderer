@@ -28,9 +28,13 @@ impl Timeline {
         }
     }
 
-    /// Whether the video is the video test card, which is drawn rather than read from a file.
-    pub fn is_video_test_card(&self) -> bool {
-        matches!(self.video.source, crtsim_media::Source::TestClip)
+    /// Plays an image sequence at `fps`, from the frame on screen; other videos keep their own
+    /// rate.
+    pub fn set_rate(&mut self, fps: f64) {
+        if let Ok(video) = self.video.at_rate(fps) {
+            self.video = video;
+            self.time = self.shown as f64 / self.video.fps;
+        }
     }
 
     pub fn last(&self) -> u64 {
