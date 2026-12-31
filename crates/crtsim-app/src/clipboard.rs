@@ -16,10 +16,9 @@ impl App {
         if selecting != Some(true) && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
             self.copy_picture(false);
         }
-        // Told of Ctrl+V, egui asks the clipboard for text and says nothing when it holds a
-        // picture, so what is seen here is the key let go. A page has its own paste event.
+        // A page has its own paste event.
         #[cfg(not(target_arch = "wasm32"))]
-        if ctx.input(|i| i.events.iter().any(pastes)) {
+        if ctx.input(|i| self.paste_key.pasted(&i.events)) {
             self.paste_picture(false);
         }
     }
@@ -102,21 +101,34 @@ fn pasted(png: Vec<u8>) -> Embedded {
     }
 }
 
-/// Whether `event` is the end of a paste: V let go with Ctrl or Command down, or the Paste key.
+/// Notices a paste. Told of Ctrl+V, egui asks the clipboard for text and says nothing when it
+/// holds a picture; all that is seen is V let go without having been pressed, before or after
+/// Ctrl is.
 #[cfg(not(target_arch = "wasm32"))]
-fn pastes(event: &egui::Event) -> bool {
-    matches!(
-        event,
-        egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. }
-            if modifiers.command && !modifiers.shift && !modifiers.alt
-    ) || matches!(
-        event,
-        egui::Event::Key {
-            key: egui::Key::Paste,
-            pressed: false,
-            ..
+#[derive(Default)]
+pub struct PasteKey {
+    /// Whether V was pressed by itself, and is held.
+    typed: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PasteKey {
+    /// Whether these events end a paste.
+    fn pasted(&mut self, events: &[egui::Event]) -> bool {
+        let mut pasted = false;
+        for event in events {
+            if let egui::Event::Key {
+                key: egui::Key::V | egui::Key::Paste,
+                pressed,
+                ..
+            } = event
+            {
+                pasted |= !pressed && !self.typed;
+                self.typed = *pressed;
+            }
         }
-    )
+        pasted
+    }
 }
 
 /// What the clipboard holds that opens.
@@ -227,16 +239,17 @@ mod tests {
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
     fn a_paste_is_seen_as_the_key_is_let_go() {
-        let key = |pressed, modifiers| egui::Event::Key {
+        let v = |pressed| egui::Event::Key {
             key: egui::Key::V,
             physical_key: None,
             pressed,
             repeat: false,
-            modifiers,
+            modifiers: egui::Modifiers::NONE,
         };
-        let ctrl = egui::Modifiers::CTRL | egui::Modifiers::COMMAND;
-        assert!(pastes(&key(false, ctrl)));
-        assert!(!pastes(&key(true, ctrl)));
-        assert!(!pastes(&key(false, egui::Modifiers::NONE)));
+        let mut key = PasteKey::default();
+        assert!(key.pasted(&[v(false)]), "its press was taken for the paste");
+        assert!(!key.pasted(&[v(true)]) && !key.pasted(&[v(false)]), "typed");
+        assert!(!key.pasted(&[v(true), v(false)]));
+        assert!(key.pasted(&[v(false)]));
     }
 }

@@ -173,6 +173,9 @@ struct App {
     dialog_send: mpsc::Sender<dialogs::Answer>,
     dialog_receive: mpsc::Receiver<dialogs::Answer>,
     status: String,
+    /// Notices Ctrl+V, for a picture to paste.
+    #[cfg(not(target_arch = "wasm32"))]
+    paste_key: clipboard::PasteKey,
     /// What failed, and the file the last export saved, by topic: the status bar's notices.
     notices: notices::Notices,
     /// Whether the window was asked to close while an export ran, and what was chosen.
@@ -359,6 +362,8 @@ impl App {
             dialog_send,
             dialog_receive,
             status: "Preparing preview…".into(),
+            #[cfg(not(target_arch = "wasm32"))]
+            paste_key: Default::default(),
             notices: Default::default(),
             closing: Default::default(),
             #[cfg(target_arch = "wasm32")]
