@@ -1,6 +1,6 @@
 # Portable releases (Phase 4)
 
-## Unreleased
+## v1.9.1
 
 - **The picture has a player.** The preview is the screen of an early-2000s media player, in a skin
   of its own for each theme, so its black no longer lies raw against the scenery at some window
