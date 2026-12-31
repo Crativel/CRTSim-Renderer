@@ -164,6 +164,7 @@ for doc in ['LICENSE', 'THIRD_PARTY_NOTICES.md'] if web else ['README.md', 'LICE
 if not web:
     shutil.copytree(root / 'docs', stage / 'docs')
 shutil.copy2(ASSETS / 'original-crtsim/SOURCES.md', stage / 'ORIGINAL_ASSETS.md')
+shutil.copy2(root / 'crates/crtsim-app/fonts/LICENSES.txt', stage / 'FONT_LICENSES.txt')
 for source, destination in [
     ('SOURCES.md', 'NES_LUTS_SOURCES.md'),
     ('UPSTREAM_README.md', 'NES_LUTS_UPSTREAM_README.md'),

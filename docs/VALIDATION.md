@@ -101,7 +101,9 @@ CPU tests cover old JSON defaults, exact neutral grading, gray chroma output, ga
 duplicate/path-name protection, corrupt-file isolation and all built-in configuration validation.
 Theme tests cover unique stable identifiers, every built-in palette applying to an egui context, and app-data persistence.
 The GPU test covers linear-light float targets, filtered masks and monotonic progress through 100%.
-CI captures the default dark desktop plus Sky Diary welcome/gallery windows, along with linear-light and filtered-mask diagnostics.
+Every theme is checked for text at 4.5 to 1 or better on what it is written on, and for lettering that has every character
+its headings and scenery use; every scene is painted at sizes down to nothing, and moves only with full effects.
+CI captures the default Wired desktop plus Sky Diary welcome/gallery windows, along with linear-light and filtered-mask diagnostics.
 Native file dialogs, real GPU performance and cross-driver visual equivalence remain manual acceptance work.
 
 ## Phase 1 desktop checks
