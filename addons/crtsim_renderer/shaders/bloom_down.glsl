@@ -39,6 +39,7 @@ layout(set = 0, binding = 0, std140) uniform Parameters {
     float CRTSIM_FLIP_ARTIFACTS;
     float CRTSIM_GLOW_FLOOR;
     float CRTSIM_GLOW_PER_FRAME;
+    float CRTSIM_STATIC_TITLE;
     float CRTSIM_INTERLACE;
     float CRTSIM_FIT;
     float CRTSIM_SCREEN_ONLY;

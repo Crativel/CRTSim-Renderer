@@ -15,6 +15,7 @@ phase = 0
 flip_artifacts = 0
 glow_floor = 0
 glow_per_frame = 0
+static_title = 0
 interlace = 2
 fit = 0
 screen_only = 0

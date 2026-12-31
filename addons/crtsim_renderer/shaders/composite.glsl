@@ -39,6 +39,7 @@ layout(set = 0, binding = 0, std140) uniform Parameters {
     float CRTSIM_FLIP_ARTIFACTS;
     float CRTSIM_GLOW_FLOOR;
     float CRTSIM_GLOW_PER_FRAME;
+    float CRTSIM_STATIC_TITLE;
     float CRTSIM_INTERLACE;
     float CRTSIM_FIT;
     float CRTSIM_SCREEN_ONLY;
@@ -260,9 +261,46 @@ float static_noise(int2 xy, uint clock) {
     return float(h ^ (h >> 16u)) / 4294967295.0;
 }
 
+// Values on a lattice eased between, which drift rather than flicker, for the warp below.
+float static_drift(float2 at, uint seed) {
+    int2 cell = int2(floor(at)) + int2(4096, 4096);
+    float2 f = frac(at);
+    float2 e = f * f * (V2(3.0) - 2.0 * f);
+    return lerp(lerp(static_noise(cell, seed), static_noise(cell + int2(1, 0), seed), e.x),
+        lerp(static_noise(cell + int2(0, 1), seed), static_noise(cell + int2(1, 1), seed), e.x),
+        e.y);
+}
+
+// The title screen's kind, after Super Win the Game's: noise times a texture of lines, over the
+// picture warped across by six octaves of drifting noise, all the renderer's own.
+float3 title_at(int2 xy, float strength) {
+    float2 size = HOST_SIGNAL_SIZE;
+    float2 uv = (float2(xy) + V2(0.5)) / size;
+    float t = static_clock() / 60.0;
+    float warp = 0.0;
+    float reach = 0.5;
+    float scale = 2.0;
+    for (int octave = 0; octave < 6; octave++) {
+        float2 at = float2(uv.x * scale * 0.5,
+            uv.y * scale * 2.0 + t * (0.6 + 0.35 * float(octave)));
+        warp += (static_drift(at, uint(octave)) - 0.5) * reach;
+        reach *= 0.5;
+        scale *= 2.0;
+    }
+    float2 from = float2(uv.x + warp * strength * 0.6, uv.y + warp * strength * 0.08);
+    float3 shown = prepared_at(int2(floor(from * size)));
+    int2 texel = clamp(xy, int2(0, 0), int2(size) - int2(1, 1));
+    uint clock = uint(static_clock());
+    float lines = 0.35 + 0.65 * static_noise(int2(texel.y / 2, 7), clock / 4u);
+    if (texel.y % 2 != 0) lines *= 0.6;
+    float snow = static_noise(int2(texel.x / 2, texel.y), clock) * lines;
+    return lerp(shown, V3(snow), V3(strength));
+}
+
 // The picture's texel at xy as the static shows it, which is the prepared signal without any.
 float3 picture_at(int2 xy, float strength) {
     if (strength <= 0.0) return prepared_at(xy);
+    if (P(CRTSIM_STATIC_TITLE) > 0.5) return title_at(xy, strength);
     float2 size = HOST_SIGNAL_SIZE;
     float2 uv = (float2(xy) + V2(0.5)) / size;
     float t = static_clock() / 60.0;
@@ -359,6 +397,8 @@ float4 crtsim_composite(int2 xy) {
     bool interlaced = interlace == 1 || (interlace == 2 && rows >= 400);
     if (interlaced && (xy.y % 2) != (HOST_FRAME_COUNT % 2)) color = V3(0.0);
     float3 kept = persistence();
+    // The game's title screen holds its glow at an even grey while its static shows.
+    if (P(CRTSIM_STATIC_TITLE) > 0.5) kept = lerp(kept, V3(0.25), V3(strength));
     float3 held = glow_floor(kept);
     float3 pl = max(previous_at(xy - int2(1, 0)), held);
     float3 pr = max(previous_at(xy + int2(1, 0)), held);
