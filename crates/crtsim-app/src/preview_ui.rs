@@ -145,59 +145,82 @@ impl App {
             None if self.has_live_controls() => 40.,
             None => 0.,
         };
-        let available = egui::vec2(
-            ui.available_width(),
-            (ui.available_height() - controls_height).max(1.),
+        let height = (ui.available_height() - controls_height).max(1.);
+        let (area, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), height),
+            egui::Sense::hover(),
         );
-        egui::ScrollArea::both()
-            .max_height(available.y)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if self.view == View::Compare {
-                    let pinned = self.preview.pinned(self.source.input());
-                    let (left, label) = match pinned {
-                        Some((picture, ..)) => (picture, "the pinned look"),
-                        None => (
-                            egui::load::SizedTexture::from_handle(self.source.original()),
-                            "the original",
-                        ),
-                    };
-                    if let Some(im) = self.preview.picture() {
-                        let shown = compare(
-                            ui,
-                            left,
-                            im,
-                            available,
-                            self.fit_preview,
-                            self.zoom,
-                            &mut self.comparison,
-                            label,
-                        );
-                        self.screen.paint(ui, shown);
-                    }
-                } else if self.view == View::Original {
-                    let shown = show_image(
-                        ui,
-                        egui::load::SizedTexture::from_handle(self.source.original()),
-                        available,
-                        self.fit_preview,
-                        self.zoom,
-                    );
-                    self.screen.paint(ui, shown);
-                } else if let Some(im) = self.preview.picture() {
-                    let shown = show_image(ui, im, available, self.fit_preview, self.zoom);
-                    self.screen.paint(ui, shown);
-                } else {
-                    ui.label(
-                        "Open an image, video or test card. Your rendered preview \
-                will appear here.",
-                    );
-                }
-            });
+        self.player(ui, area);
         chrome::desk(ui, |ui| {
             self.video_controls(ui);
             self.live_controls(ui);
         });
+    }
+
+    /// The player with the picture on its screen, in `area`.
+    fn player(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+        let original = egui::load::SizedTexture::from_handle(self.source.original());
+        let shown = match self.view {
+            View::Original => Some(original),
+            View::Crt | View::Compare => self.preview.picture(),
+        };
+        // Before there is a picture, a screen of the shape it will have.
+        let coming = || {
+            let input = self.source.input().dimensions();
+            let (width, height) = self.config.output_size(input).unwrap_or((16, 9));
+            egui::vec2(width as f32, height as f32)
+        };
+        let size = shown.map_or_else(coming, |shown| shown.size);
+        let points = 1. / ui.ctx().pixels_per_point();
+        let zoom = (!self.fit_preview && shown.is_some()).then_some(self.zoom * points);
+        let place = player::place(area, size, zoom);
+        scene::framed(ui.ctx(), place.body);
+        let look = theme::look(ui.ctx());
+        let timeline = self.source.timeline.as_ref();
+        let state = if self.awaits_live() {
+            player::State::Working
+        } else if self.is_live() {
+            player::State::Live
+        } else if self.playback.is_some() {
+            player::State::Playing
+        } else if self.lane.is_loading() || shown.is_none() {
+            player::State::Working
+        } else if timeline.is_some() {
+            player::State::Paused
+        } else {
+            player::State::Still
+        };
+        let scale = zoom.unwrap_or(place.screen.width() / size.x) / points;
+        let showing = player::Showing {
+            name: self.source.name(),
+            state,
+            size,
+            scale,
+            time: timeline.map(|timeline| minutes_and_seconds(timeline.time)),
+        };
+        player::paint(ui, place, look, &showing);
+        let Some(shown) = shown else {
+            return;
+        };
+        let screen = place.screen.size();
+        // A child that takes no room of its own, since the player has already taken it.
+        let mut within = ui.new_child(egui::UiBuilder::new().max_rect(place.screen));
+        egui::ScrollArea::both()
+            .max_height(screen.y)
+            .auto_shrink([false, false])
+            .show(&mut within, |ui| {
+                let picture = if self.view == View::Compare {
+                    let (left, label) = match self.preview.pinned(self.source.input()) {
+                        Some((picture, ..)) => (picture, "the pinned look"),
+                        None => (original, "the original"),
+                    };
+                    let split = &mut self.comparison;
+                    compare(ui, left, shown, screen, zoom, split, label)
+                } else {
+                    show_image(ui, shown, screen, zoom)
+                };
+                self.screen.paint(ui, picture);
+            });
     }
 
     /// What changed since the look pinned, beneath the comparison.
@@ -402,27 +425,20 @@ fn minutes_and_seconds(seconds: f64) -> String {
     format!("{:02}:{:02}", whole / 60, whole % 60)
 }
 
-/// `original` left of a divider and `rendered` right of it, `original` being what `label` says.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a drawing call, each argument a plain value"
-)]
+/// `original` left of a divider and `rendered` right of it, `original` being what `label` says:
+/// fitted in `area`, or at `zoom`.
 pub fn compare(
     ui: &mut egui::Ui,
     original: egui::load::SizedTexture,
     rendered: egui::load::SizedTexture,
     area: egui::Vec2,
-    fit: bool,
-    zoom: f32,
+    zoom: Option<f32>,
     split: &mut f32,
     label: &str,
 ) -> egui::Rect {
     let native = rendered.size;
-    let size = if fit {
-        native * (area.x / native.x).min(area.y / native.y)
-    } else {
-        native * zoom
-    };
+    let fit = zoom.is_none();
+    let size = native * zoom.unwrap_or((area.x / native.x).min(area.y / native.y));
     let (area_rect, response) =
         ui.allocate_exact_size(if fit { area } else { size }, egui::Sense::click_and_drag());
     let rect = egui::Rect::from_center_size(area_rect.center(), size);

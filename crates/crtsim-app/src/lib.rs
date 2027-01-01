@@ -31,6 +31,7 @@ mod model;
 pub mod native;
 mod notices;
 mod playback;
+mod player;
 mod preview;
 mod preview_ui;
 mod project;

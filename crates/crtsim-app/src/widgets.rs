@@ -760,15 +760,11 @@ pub(crate) fn show_image(
     ui: &mut egui::Ui,
     im: egui::load::SizedTexture,
     available: egui::Vec2,
-    fit: bool,
-    zoom: f32,
+    zoom: Option<f32>,
 ) -> egui::Rect {
     let size = im.size;
-    let factor = if fit {
-        (available.x / size.x).min(available.y / size.y).max(0.01)
-    } else {
-        zoom / ui.ctx().pixels_per_point()
-    };
+    let fit = zoom.is_none();
+    let factor = zoom.unwrap_or((available.x / size.x).min(available.y / size.y).max(0.01));
     let display = size * factor;
     let (area, _) =
         ui.allocate_exact_size(if fit { available } else { display }, egui::Sense::hover());

@@ -5,7 +5,8 @@ File contains media and project commands; Presets contains the gallery and impor
 Export contains PNG, video and batch queue commands.
 
 The workbench uses beveled control groups, a shaded menu bar, a native monitor icon and a colored status lamp.
-The preview has a dark surround and centers the image; less-used controls collapse to leave more space for editing.
+The preview shows the image on the screen of a media player with a dark surround, whose display says what it is
+doing, the picture's size and how large it is shown; less-used controls collapse to leave more space for editing.
 Wired is the default for new installs; a theme already chosen is kept. **View → Interface theme** lists all seven, each
 beside a chip of its colours. All use the same layout and controls.
 
@@ -87,8 +88,13 @@ Frame export renders the displayed source as a settled still, independently of p
 **File → Live input** lists the cameras, screens and windows this computer offers and shows one through the CRT as it
 happens; an edit reaches the next frame. **Stop on this picture**, or Space, keeps the picture on screen, to edit and
 export as any still; **Go live again** goes on. The desktop captures through FFmpeg: Video4Linux and X11 on Linux,
-where a Wayland session offers its cameras alone, DirectShow and GDI on Windows, and AVFoundation on macOS, which asks
-for permission. A browser asks for a camera or a screen itself.
+DirectShow and GDI on Windows, and AVFoundation on macOS, which asks for permission. A browser asks for a camera or a
+screen itself.
+
+A Wayland desktop lets no app list its windows, so there the menu has **Screen or window…** instead, or whichever of the
+two the desktop can share, and the desktop asks in a window of its own what to show. Going live again until the app
+closes does not ask twice, where the desktop allows that. This needs PipeWire and the desktop's `xdg-desktop-portal`,
+which current GNOME, KDE and wlroots desktops have, and no FFmpeg.
 
 ## Just the TV
 

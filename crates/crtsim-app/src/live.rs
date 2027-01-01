@@ -7,10 +7,15 @@ use crate::{
     *,
 };
 
+/// The status while a person chooses what to share in their desktop's dialog.
+const CHOOSE: &str = "Waiting for what you choose to share…";
+
 /// A live picture under way. Dropping it stops the worker.
 pub struct Watching {
     /// What is watched, for a live input; none for a still.
     name: Option<String>,
+    /// Whether its first picture is still to come.
+    waiting: bool,
     cancel: Arc<AtomicBool>,
     receive: mpsc::Receiver<Result<Frame, String>>,
     settings: Settings,
@@ -37,8 +42,9 @@ pub struct Inputs {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl Inputs {
-    /// The menu is open: what was found, asking anew if it has just opened.
-    fn open(&mut self, ctx: &egui::Context) -> &[crtsim_media::LiveInput] {
+    /// The menu is open: what was found, asking anew if it has just opened, or none while the
+    /// first answer is still to come.
+    fn open(&mut self, ctx: &egui::Context) -> Option<&[crtsim_media::LiveInput]> {
         let frame = ctx.cumulative_frame_nr();
         if self.seen.is_none_or(|seen| frame > seen + 1) {
             let (send, receive) = mpsc::channel();
@@ -50,11 +56,16 @@ impl Inputs {
             self.asking = Some(receive);
         }
         self.seen = Some(frame);
-        if let Some(found) = self.asking.as_ref().and_then(|asked| asked.try_recv().ok()) {
-            self.found = found;
-            self.asking = None;
+        match self.asking.as_ref().map(mpsc::Receiver::try_recv) {
+            Some(Ok(found)) => {
+                self.found = found;
+                self.asking = None;
+            }
+            // The search ended with nothing to say, so there is nothing to wait for.
+            Some(Err(mpsc::TryRecvError::Disconnected)) => self.asking = None,
+            Some(Err(mpsc::TryRecvError::Empty)) | None => {}
         }
-        &self.found
+        (self.asking.is_none() || !self.found.is_empty()).then_some(&self.found)
     }
 }
 
@@ -62,6 +73,11 @@ impl App {
     /// Whether a live input shows, rather than a file or a still.
     pub(crate) fn is_live(&self) -> bool {
         self.watching.as_ref().is_some_and(|w| w.name.is_some())
+    }
+
+    /// Whether a live input is starting, with nothing of it to show yet.
+    pub(crate) fn awaits_live(&self) -> bool {
+        self.is_live() && self.watching.as_ref().is_some_and(|w| w.waiting)
     }
 
     /// Runs the CRT over `input`, which a live input calls `name`, until stopped.
@@ -75,6 +91,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         let settings = Settings::new(self.config.clone(), self.preview.sizing());
         let status = match &name {
+            Some(_) if input.asks() => CHOOSE.to_owned(),
             Some(name) => format!("Live: {name}"),
             None => self.status.clone(),
         };
@@ -83,6 +100,7 @@ impl App {
         }
         self.watching = Some(Watching {
             name,
+            waiting: true,
             cancel: cancel.clone(),
             receive,
             settings: settings.clone(),
@@ -101,7 +119,10 @@ impl App {
         let Some(watching) = self.watching.take() else {
             return;
         };
-        if let Some(name) = &watching.name {
+        if watching.waiting && watching.name.is_some() {
+            // The picture on screen is still the one from before.
+            self.status = "Stopped before a picture came".into();
+        } else if let Some(name) = &watching.name {
             self.status = format!("Stopped {name} on this picture");
             if let Err(e) = self.source.freeze() {
                 self.notices
@@ -128,17 +149,27 @@ impl App {
 
     /// Shows the newest frame of the live picture.
     pub(crate) fn tick_watching(&mut self, ctx: &egui::Context) {
-        let Some(watching) = &self.watching else {
+        let Some(watching) = &mut self.watching else {
             return;
         };
         let name = watching.name.clone();
         match watching.receive.try_recv() {
             Ok(Ok(frame)) => {
+                let first = std::mem::take(&mut watching.waiting);
                 self.preview.show_live(ctx, frame.crt);
                 if let (Some(name), Some(source)) = (&name, frame.source) {
+                    if first {
+                        self.status = format!("Live: {name}");
+                    }
                     let uploads = self.view != View::Crt;
                     self.source.live(name, source, uploads);
                 }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Ok(Err(error)) if error == crtsim_media::NOT_CHOSEN => {
+                self.live_inputs.last = None;
+                self.stop_playback();
+                self.status = error;
             }
             Ok(Err(error)) => {
                 self.stop_playback();
@@ -156,12 +187,20 @@ impl App {
         ui.menu_button("Live input", |ui| {
             use crtsim_media::InputKind;
             let mut chosen = None;
-            let inputs = self.live_inputs.open(ctx);
-            if inputs.is_empty() {
-                ui.weak("Looking for cameras, screens and windows…");
-            }
+            let inputs = match self.live_inputs.open(ctx) {
+                None => {
+                    ui.weak("Looking for cameras, screens and windows…");
+                    &[]
+                }
+                Some([]) => {
+                    ui.weak("No camera is connected, and this desktop shares no screen.");
+                    &[]
+                }
+                Some(inputs) => inputs,
+            };
             for (kind, heading) in [
                 (InputKind::Camera, "Cameras"),
+                (InputKind::Shared, "This desktop"),
                 (InputKind::Screen, "Screens"),
                 (InputKind::Window, "Windows"),
             ] {
@@ -171,7 +210,13 @@ impl App {
                 }
                 ui.weak(heading);
                 for input in of_kind {
-                    if ui.button(shortened(&input.name)).clicked() {
+                    let button = if kind == InputKind::Shared {
+                        ui.button(format!("{}…", input.name))
+                            .on_hover_text("Your desktop asks what to show, in its own window.")
+                    } else {
+                        ui.button(shortened(&input.name))
+                    };
+                    if button.clicked() {
                         chosen = Some(input.clone());
                         ui.close();
                     }
@@ -215,7 +260,7 @@ impl App {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn watch_device(&mut self, input: crtsim_media::LiveInput) {
-        if self.ffmpeg.missing() {
+        if input.needs_ffmpeg() && self.ffmpeg.missing() {
             self.status = "Live input needs FFmpeg".into();
             self.show_ffmpeg_setup();
             return;
@@ -330,6 +375,43 @@ mod tests {
             source: Some(Arc::new(picture.clone())),
             crt: worker::Preview::Pixels(picture),
         })
+    }
+
+    #[test]
+    fn the_menu_says_it_is_looking_only_until_the_search_ends() {
+        let ctx = egui::Context::default();
+        let asked = || {
+            let (send, receive) = mpsc::channel();
+            let inputs = Inputs {
+                asking: Some(receive),
+                seen: Some(ctx.cumulative_frame_nr()),
+                ..Default::default()
+            };
+            (send, inputs)
+        };
+        let (send, mut inputs) = asked();
+        assert!(inputs.open(&ctx).is_none());
+        send.send(Vec::new()).unwrap();
+        assert!(inputs.open(&ctx).is_some_and(<[_]>::is_empty));
+
+        let (send, mut inputs) = asked();
+        drop(send);
+        assert!(inputs.open(&ctx).is_some_and(<[_]>::is_empty));
+    }
+
+    #[test]
+    fn choosing_nothing_to_share_is_not_a_failure() {
+        let mut app = app();
+        let (work, _previews) = app.capture_jobs();
+        let ctx = app.ui_context.clone();
+        let feed = camera(&mut app, &work);
+        feed.frames
+            .send(Err(crtsim_media::NOT_CHOSEN.into()))
+            .unwrap();
+        app.tick_watching(&ctx);
+        assert!(!app.is_live() && !app.lane.is_playing());
+        assert_eq!(app.status, crtsim_media::NOT_CHOSEN);
+        assert!(app.live_inputs.last.is_none());
     }
 
     #[test]

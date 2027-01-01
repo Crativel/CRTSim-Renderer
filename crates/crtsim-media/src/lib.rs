@@ -36,7 +36,7 @@ pub use export::{
     export_with, Progress, Rate,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use live::{live_inputs, InputKind, Live, LiveInput};
+pub use live::{live_inputs, InputKind, Live, LiveInput, NOT_CHOSEN};
 use probe::is_text_subtitle;
 pub use probe::{
     frame_count, probe, probe_demuxed, Contents, Source, Still, Track, TrackKind, Video,

@@ -1,7 +1,12 @@
 //! The interface's themes: for each, its colours, its lettering, how it draws plates and meters,
 //! the scenery behind the picture and the light its lit parts give. A theme changes the
 //! interface alone, never the picture or an export.
-use crate::{chrome::Plate, meter::Skin, scene::Scene};
+use crate::{
+    chrome::Plate,
+    meter::Skin,
+    player::{Finish, Shell},
+    scene::Scene,
+};
 use eframe::egui::{self, Color32, FontFamily, FontId, Stroke};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -44,6 +49,8 @@ pub struct Look {
     pub plates: Plate,
     pub meter: Skin,
     pub scene: Scene,
+    /// The player the picture is shown in.
+    pub shell: Shell,
 }
 
 impl Look {
@@ -114,6 +121,15 @@ static WIRED: Look = Look {
     plates: Plate::Blotched,
     meter: Skin::Filament,
     scene: Scene::PowerLines,
+    shell: Shell {
+        finish: Finish::Smoked,
+        body: [hex(0x3d3059), hex(0x160f25)],
+        edge: hex(0x06030b),
+        name: hex(0xe9e2f2),
+        glass: hex(0x04110f),
+        lit: hex(0x6fe8d8),
+        corner: 5.,
+    },
 };
 
 /// A painted ultramarine night with pink and gold light shone through it.
@@ -150,6 +166,15 @@ static BACKLIT_CEL: Look = Look {
     plates: Plate::Inked,
     meter: Skin::Backlit,
     scene: Scene::NightSea,
+    shell: Shell {
+        finish: Finish::Gloss,
+        body: [hex(0x4a5bd0), hex(0x1a2678)],
+        edge: hex(0x060a26),
+        name: hex(0xfff3e2),
+        glass: hex(0x200a1c),
+        lit: hex(0xffa3c1),
+        corner: 15.,
+    },
 };
 
 static SKY_DIARY: Look = Look {
@@ -185,6 +210,15 @@ static SKY_DIARY: Look = Look {
     plates: Plate::Soft,
     meter: Skin::Pill,
     scene: Scene::Clouds,
+    shell: Shell {
+        finish: Finish::Gloss,
+        body: [hex(0xdbe8f5), hex(0x8fb0d2)],
+        edge: hex(0x2f5580),
+        name: hex(0x1b314d),
+        glass: hex(0xd3e4da),
+        lit: hex(0x20453a),
+        corner: 17.,
+    },
 };
 
 /// An animator's layout sheet: white paper, pencil, and the red and blue of corrections.
@@ -221,6 +255,15 @@ static PAPER_LIGHT: Look = Look {
     plates: Plate::Taped,
     meter: Skin::Flat,
     scene: Scene::LayoutSheet,
+    shell: Shell {
+        finish: Finish::Card,
+        body: [hex(0xfafbfb), hex(0xdde4e8)],
+        edge: hex(0x65788a),
+        name: hex(0x262b31),
+        glass: hex(0xffffff),
+        lit: hex(0x1f5f94),
+        corner: 3.,
+    },
 };
 
 static CRT_DARK: Look = Look {
@@ -256,6 +299,15 @@ static CRT_DARK: Look = Look {
     plates: Plate::Screwed,
     meter: Skin::Led,
     scene: Scene::Waveform,
+    shell: Shell {
+        finish: Finish::Brushed,
+        body: [hex(0x3b4145), hex(0x14171a)],
+        edge: hex(0x030404),
+        name: hex(0xdcebe2),
+        glass: hex(0x03130a),
+        lit: hex(0x64e09a),
+        corner: 4.,
+    },
 };
 
 static LUNA_BLUE: Look = Look {
@@ -291,6 +343,15 @@ static LUNA_BLUE: Look = Look {
     plates: Plate::Glossy,
     meter: Skin::Glossy,
     scene: Scene::Hill,
+    shell: Shell {
+        finish: Finish::Gloss,
+        body: [hex(0x2f66cf), hex(0x143b98)],
+        edge: hex(0x071f56),
+        name: hex(0xffffff),
+        glass: hex(0x07180c),
+        lit: hex(0x92f58c),
+        corner: 11.,
+    },
 };
 
 static CLASSIC_PLATINUM: Look = Look {
@@ -326,6 +387,15 @@ static CLASSIC_PLATINUM: Look = Look {
     plates: Plate::Pinstriped,
     meter: Skin::Striped,
     scene: Scene::DeskPattern,
+    shell: Shell {
+        finish: Finish::Brushed,
+        body: [hex(0xe6e7ec), hex(0xa3a5b0)],
+        edge: hex(0x3c3d49),
+        name: hex(0x19191f),
+        glass: hex(0xd6dfca),
+        lit: hex(0x263020),
+        corner: 8.,
+    },
 };
 
 /// The font a theme's name, headings and window titles are set in, and how much larger than its
@@ -632,6 +702,8 @@ mod tests {
                 ("surround's button", around.text, around.button),
                 ("surround's hovered", around.text, around.hovered),
                 ("surround's chosen", around.text, around.chosen),
+                ("player's top", look.shell.name, look.shell.body[0]),
+                ("player's display", look.shell.lit, look.shell.glass),
             ] {
                 let contrast = contrast(text, ground);
                 assert!(

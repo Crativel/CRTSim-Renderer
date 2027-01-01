@@ -39,7 +39,8 @@ software Vulkan driver in CI the render itself dominates, and the gain is far sm
 - `sequence.rs` reads and writes numbered pictures, called by their pattern, as one video.
 - `effects.rs` is what an export adds around a clip. The door is wiped over the source frame, so the CRT draws it; the
   fade, and the divider between the original and the CRT, are drawn over the finished one.
-- `live.rs` lists the computer's cameras, screens and windows and captures one through FFmpeg, keeping its newest frame alone.
+- `live.rs` lists the computer's cameras, screens and windows and captures one through FFmpeg, keeping its newest frame alone. On Wayland
+  `live/portal.rs` asks the desktop what to share, and `live/pipewire.rs` receives it.
 - `watch.rs` looks through a folder now and then for files saved into it since the last look.
 
 ## Resource ownership and cancellation

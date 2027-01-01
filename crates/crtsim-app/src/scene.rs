@@ -368,8 +368,8 @@ fn power_lines(painter: &egui::Painter, rect: Rect, look: &Look, moment: Moment)
         &[(0., look.surround.fill), (0.5, hex(0x1d1036))],
         &[
             (150., hex(0x3a1746)),
-            (52., hex(0x6d2550)),
-            (0., hex(0x9c3a50)),
+            (52., hex(0x4f1d45)),
+            (0., hex(0x712a49)),
         ],
     );
     blotches(
@@ -379,7 +379,7 @@ fn power_lines(painter: &egui::Painter, rect: Rect, look: &Look, moment: Moment)
     );
     // The last of the sun, behind the roofs.
     let sun = pos2(rect.left() + rect.width() * 0.36, ground + 6.);
-    light::pool(painter, sun, 170., hex(0xff8a4a), 0.5);
+    light::pool(painter, sun, 170., hex(0xff8a4a), 0.3);
     let night = hex(0x0b0613);
     let left = rect.left();
     // The town, a flat silhouette with a few windows left lit.

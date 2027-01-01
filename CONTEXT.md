@@ -198,6 +198,10 @@ session (`crates/crtsim-app/src/app_data.rs`). Only that module knows the files 
 palette, light, lettering, the skin of its meters, the **plate** its sections are and the scene
 behind the picture. It never reaches the picture.
 
+**Player**: the media player the preview's picture is shown in, its **shell** each theme's own
+(`crates/crtsim-app/src/player.rs`), with the picture's name above its screen and a display below.
+It is part of the interface, never of a render. _Avoid_: bezel, frame.
+
 **Scene**: what a theme paints around the picture, such as Wired's power lines
 (`crates/crtsim-app/src/scene.rs`). It moves at 12 frames a second, animation's "on twos", with
 Full effects only, and rests once nothing has happened for a while.
@@ -257,6 +261,7 @@ the GPU, renders within a time limit, and leaves its result for a while.
 **Live input**: a camera, a screen or a window shown through the CRT as it happens, as a host
 sequence (`crates/crtsim-app/src/live.rs`, captured by `crates/crtsim-media/src/live.rs` or the
 browser). Only its newest frame is kept, so a slow renderer skips frames rather than fall behind.
+A Wayland desktop's screens and windows are **shared**: its portal asks the person which.
 _Avoid_: live preview, which is of edits.
 
 **Just the TV**: the picture alone, filling the screen (`crates/crtsim-app/src/tv.rs`), over a still,
